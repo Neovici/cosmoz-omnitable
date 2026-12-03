@@ -54,9 +54,20 @@ type SkeletonProps = {
 		columns: Column[];
 		collapsed: Column[];
 	};
+	widths?: Record<string, number>;
 };
 
-const Skeleton = ({ settingsConfig }: SkeletonProps) => {
+const cellStyle = (
+	widths: Record<string, number> | undefined,
+	name: Column['name'],
+) => {
+	const width = name == null ? undefined : widths?.[name];
+	return width == null
+		? ''
+		: `width: ${width}px; padding: 0 min(3px, ${width / 2}px)`;
+};
+
+const Skeleton = ({ settingsConfig, widths }: SkeletonProps) => {
 	const { columns, collapsed } = settingsConfig,
 		showingColumns = columns.filter(
 			(column) => !collapsed.some((hidden) => hidden.name === column.name),
@@ -74,6 +85,7 @@ const Skeleton = ({ settingsConfig }: SkeletonProps) => {
 								class="cell"
 								part=${`cell-${col.name}`}
 								name=${col.name}
+								style=${cellStyle(widths, col.name)}
 							></div>`,
 					)}
 				</div>`,
