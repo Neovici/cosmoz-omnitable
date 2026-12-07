@@ -1,4 +1,4 @@
-import { component, html, useState } from '@pionjs/pion';
+import { component, html, useRef, useState } from '@pionjs/pion';
 import { repeat } from 'lit-html/directives/repeat.js';
 import type { Column, Item, ItemRenderData } from './lib/types';
 
@@ -15,10 +15,10 @@ type ItemRowProps = {
 const renderCell = (
 	column: Column,
 	data: ItemRenderData,
-	onItemChange: (column: Column, item: Item) => (value: unknown) => void,
+	onItemChange: (column: Column) => (value: unknown) => void,
 ) =>
 	column.editable
-		? column.renderEditCell!(column, data, onItemChange(column, data.item))
+		? column.renderEditCell!(column, data, onItemChange(column))
 		: column.renderCell!(column, data);
 
 const ItemRow = ({
@@ -35,13 +35,22 @@ const ItemRow = ({
 	const [edited, setEdited] = useState<
 			{ base: Item; current: Item } | undefined
 		>(undefined),
+		// The change handler reads the holder at call time: two `change` events in
+		// the same task must chain off each other, not both off the render-time item.
+		editedRef = useRef<{ base: Item; current: Item } | undefined>(undefined),
 		current = edited?.base === item ? edited.current : item,
 		changeItem =
-			(column: Column, changed: Item) =>
+			(column: Column) =>
 			(value: unknown): void => {
-				const newItem = onItemChange(column, changed)(value);
+				const holder = editedRef.current,
+					changed =
+						holder !== undefined && holder.base === item
+							? holder.current
+							: item,
+					newItem = onItemChange(column, changed)(value);
 				if (newItem !== changed) {
-					setEdited({ base: item, current: newItem });
+					editedRef.current = { base: item, current: newItem };
+					setEdited(editedRef.current);
 				}
 			};
 
