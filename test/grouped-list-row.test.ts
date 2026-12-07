@@ -1,7 +1,8 @@
-import { setupIgnoreWindowResizeObserverLoopErrors } from '@lit-labs/virtualizer/support/resize-observer-errors.js';
 import { assert, fixture, html, nextFrame, waitUntil } from '@open-wc/testing';
 import { render } from 'lit-html';
 import { spy as sinonSpy, type SinonSpy } from 'sinon';
+
+import { ignoreResizeObserverLoopErrors } from './helpers/utils';
 
 import '../src/grouped-list/cosmoz-grouped-list-row';
 import '../src/grouped-list/index';
@@ -31,7 +32,7 @@ interface DirectRouteHost {
 	draw: () => void;
 }
 
-setupIgnoreWindowResizeObserverLoopErrors(setup, teardown);
+ignoreResizeObserverLoopErrors(setup, teardown);
 
 const rowsOf = (outer: HTMLElement) =>
 	Array.from(outer.querySelectorAll<RowEl>('cosmoz-grouped-list-row'));
