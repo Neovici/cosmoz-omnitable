@@ -41,12 +41,18 @@ export const defaultComputeSource = (
 const isObject = (value: unknown): value is object =>
 		typeof value === 'object' && value !== null,
 	/**
+	 * Shallow clone that keeps the prototype — `Object.assign({}, item)` would
+	 * flatten class instances, dropping the prototype getters and methods.
+	 */
+	clonePreservingProto = <T extends object>(value: T): T =>
+		Object.assign(Object.create(Object.getPrototypeOf(value)), value),
+	/**
 	 * Copy-on-write along `parts`: each container on the chain is cloned once, so
 	 * `item` is never written to. Missing containers stay missing — `set` on the
 	 * copy then no-ops exactly as it would on the original.
 	 */
 	copyAlong = (item: Item, parts: readonly string[]): Item => {
-		const root: Item = Object.assign({}, item);
+		const root: Item = clonePreservingProto(item);
 		let source: object = item,
 			target: object = root;
 		for (const part of parts) {
@@ -56,7 +62,7 @@ const isObject = (value: unknown): value is object =>
 			}
 			const copy: object = Array.isArray(child)
 				? child.slice()
-				: Object.assign({}, child);
+				: clonePreservingProto(child);
 			Reflect.set(target, part, copy);
 			source = child;
 			target = copy;
@@ -81,7 +87,14 @@ export const onItemChange = (
 	// announced as `newItem`, with `item` kept as the old reference for diffing.
 	let newItem = item;
 	if (valuePath !== undefined) {
-		newItem = copyAlong(item, split(valuePath).slice(0, -1));
+		const parts = split(valuePath),
+			// Polymer's `set` no-ops when a container on the path is missing. The
+			// value then stays identical — no copy and no rebind for such an edit.
+			target = parts.length < 2 ? item : get(item, parts.slice(0, -1));
+		if (!target) {
+			return item;
+		}
+		newItem = copyAlong(item, parts.slice(0, -1));
 		set(newItem, valuePath, value);
 	}
 
