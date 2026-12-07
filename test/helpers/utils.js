@@ -25,9 +25,10 @@ const isResizeObserverLoopError = (message) =>
 			'ResizeObserver loop completed with undelivered notifications',
 		));
 
-// The first onerror/console.error argument may be a string, an Event, or an
-// object with .message. Matching is permissive (includes): the real Chrome
-// message ends with a period, so exact equality misses it.
+// The first onerror/console.error argument is a string or an object with
+// .message (e.g. an ErrorEvent), not just any Event. Matching is permissive
+// (includes): the real Chrome message ends with a period, so exact equality
+// misses it.
 const errorMessageOf = (first) =>
 	typeof first === 'string' ? first : first?.message;
 
@@ -42,14 +43,14 @@ export const ignoreResizeObserverLoopErrors = (setup, teardown) => {
 			if (isResizeObserverLoopError(errorMessageOf(err))) {
 				return false;
 			}
-			return e(...arguments);
+			return e?.(...arguments);
 		};
 		// eslint-disable-next-line no-console
 		console.error = function (err) {
 			if (isResizeObserverLoopError(errorMessageOf(err))) {
 				return;
 			}
-			return c(...arguments);
+			return c?.(...arguments);
 		};
 	});
 
