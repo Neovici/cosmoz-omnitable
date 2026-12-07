@@ -247,10 +247,10 @@ suite('frozen-row commits land on live items (S4.c)', () => {
 		);
 	}).timeout(30000);
 
-	test('a commit before the first data render falls back to the captured ref', async () => {
+	test('a commit before any non-empty universe falls back to the captured ref', async () => {
 		// The public `selectItem` path (#1276's declared fallback): the commit
-		// arrives before any `data` render — nothing to gate against, so the
-		// captured ref is the best guess.
+		// arrives before any non-empty universe — nothing to gate against, so
+		// the captured ref is the best guess.
 		const empty: RowItem[] = [],
 			captured: RowItem = { id: 1, label: 'early' },
 			outer = await fixture<HTMLElement>(html`
@@ -269,7 +269,7 @@ suite('frozen-row commits land on live items (S4.c)', () => {
 		assert.deepEqual(
 			list.selectedItems,
 			[captured],
-			'the pre-render commit falls back to the captured ref',
+			'the pre-universe commit falls back to the captured ref',
 		);
 	}).timeout(30000);
 });

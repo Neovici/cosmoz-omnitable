@@ -56,7 +56,7 @@ interface SelectionLive {
 	liveByKey: Map<ItemKey, Item | GroupItem<Item>> | undefined;
 	/** The data identity `liveByKey` was built for. */
 	liveFor: (Item | GroupItem<Item>)[] | undefined;
-	/** A data universe has been seen — distinguishes "not yet" from "empty". */
+	/** A non-empty universe has been seen — distinguishes "not yet" from "empty". */
 	seenData: boolean;
 }
 
@@ -107,10 +107,10 @@ const liveRefOf = (
 	item: Item | GroupItem<Item>,
 ): Item | GroupItem<Item> | undefined => {
 	const data = live.dataOf ? live.dataOf() : live.data;
-	// A commit issued before the first `data` render sees no universe (the
-	// render carrying it is still queued) — with nothing to gate against, the
-	// captured ref is the best guess and the flatData pass drops any orphan
-	// later. Once a universe has been seen, an empty `data` is a REAL empty
+	// A commit before any non-empty universe has nothing to gate against (the
+	// render carrying the first data is still queued) — the captured ref is
+	// the best guess and the flatData pass drops any orphan later. Once a
+	// non-empty universe has been seen, an empty `data` is a REAL empty
 	// universe: the commit is gated like any other and abandoned — the
 	// fallback must not mint dead keys over it.
 	if (!Array.isArray(data) || (data.length === 0 && !live.seenData)) {
