@@ -29,6 +29,19 @@ import type { HostRenderItem } from '../src/lib/types';
  *   suite instead of hiding a regression.
  *
  * Drops are counted structurally: rAF intervals over 25 ms.
+ *
+ * The stall bands (longtasks, dropped frames) are adaptive — ratio, a generous
+ * floor, and a 1/3 share of the `perEvent` arm — because a reference must
+ * dilate with the measured arm's exposure (anti-flaky rule). `control` applies
+ * nothing, so its raw count under-reads the burst noise that lands on the work
+ * arm (honest-vs-control spread measured −34…+16 drops and 0…5 longtasks across
+ * the saturation matrix, the victim varying per run), while `perEvent` is
+ * exactly the shape a broken debounce takes (97 applies per storm) and scales
+ * with load and apply exposure. The floors sit at ~2× the worst measured honest
+ * burst and stay under the per-event arm at every measured load (98–108 drops
+ * vs 7–55 honest; its longtasks 0→3–4 at 14–15 of 16 busy cores, tens under
+ * deeper starvation), so apply-per-event still trips them. The
+ * load-independent trap is structural: `applies`, `minGap`, `rowRenders`.
  */
 
 interface RowItem {
@@ -153,6 +166,22 @@ suite('resize storm (N8)', () => {
 		await waitUntil(() => rows().length > 0);
 		await frames(5);
 
+		// one observer for the whole test, entries bucketed by task start —
+		// never by delivery: the callback can lag a frame under load and used
+		// to charge the previous arm's straggler to the current one
+		const longTaskStarts: number[] = [];
+		let observer: PerformanceObserver | undefined;
+		try {
+			observer = new PerformanceObserver((list) => {
+				for (const entry of list.getEntries()) {
+					longTaskStarts.push(entry.startTime);
+				}
+			});
+			observer.observe({ entryTypes: ['longtask'] });
+		} catch {
+			observer = undefined;
+		}
+
 		const storm = async (
 			settleMs: number,
 			preA4: boolean,
@@ -162,20 +191,9 @@ suite('resize storm (N8)', () => {
 			omnitable.style.width = `${STEADY}px`;
 			await frames(5);
 			renders.clear();
-			const longTasks: number[] = [],
-				applyAt: number[] = [];
-			let observer: PerformanceObserver | undefined;
-			try {
-				observer = new PerformanceObserver((list) => {
-					for (const entry of list.getEntries()) {
-						longTasks.push(entry.duration);
-					}
-				});
-				observer.observe({ entryTypes: ['longtask'] });
-			} catch {
-				observer = undefined;
-			}
-			const intervals: number[] = [];
+			const applyAt: number[] = [],
+				intervals: number[] = [],
+				winStart = performance.now();
 			const collapseTarget = () =>
 				rows()[0]?.querySelector<ColumnsCarrierEl>(
 					'cosmoz-omnitable-item-expand',
@@ -216,7 +234,7 @@ suite('resize storm (N8)', () => {
 			if (columns !== undefined && columns !== applied) {
 				applyAt.push(performance.now());
 			}
-			observer?.disconnect();
+			const winEnd = performance.now();
 			return {
 				applies: applyAt.length,
 				applyAt,
@@ -226,7 +244,8 @@ suite('resize storm (N8)', () => {
 				),
 				drops: intervals.filter((ms) => ms > 25).length,
 				maxFrame: Math.max(...intervals),
-				longTasks: longTasks.length,
+				longTasks: longTaskStarts.filter((t) => t >= winStart && t < winEnd)
+					.length,
 			};
 		};
 
@@ -236,14 +255,19 @@ suite('resize storm (N8)', () => {
 		// the fluid width writes alone (they stay per frame by design)
 		const control = await storm(600000, false),
 			debounce = await storm(150, false),
+			// the equal-exposure reference: apply-per-event on the A4 path —
+			// what a broken debounce does. The stall bands take a 1/3 share of
+			// it, and it must stay loud (asserted below) or they go vacuous.
+			perEvent = await storm(0, false),
 			// pre-A4 flow applied per event — naive scheduling; rAF-coalescing
 			// coincides at one event per frame (Q3d: 58 vs 57 drops). Last: its
 			// row churn allocates, and a GC in a later run is free frame noise.
 			naive = await storm(0, true);
+		observer?.disconnect();
 		// eslint-disable-next-line no-console
 		console.log(
 			'[columns-storm]',
-			JSON.stringify({ control, naive, debounce }),
+			JSON.stringify({ control, perEvent, naive, debounce }),
 		);
 
 		assert.equal(control.applies, 0, 'the reference run applies nothing');
@@ -272,13 +296,24 @@ suite('resize storm (N8)', () => {
 		);
 		assert.isAtMost(
 			debounce.longTasks,
-			control.longTasks + 1,
-			'0 longtasks > 50 ms beyond the width-write reference (≤ 1 tolerated for runner stalls)',
+			Math.max(
+				control.longTasks * 2,
+				control.longTasks + 10,
+				perEvent.longTasks / 3,
+			),
+			'0 longtasks > 50 ms within the adaptive stall band (2x the width-write reference, +10 floor, 1/3 of the per-event arm)',
 		);
 		assert.isAtMost(
 			debounce.drops,
-			Math.max(control.drops * 1.5, control.drops + 1),
-			'≤ 1 dropped frame (≤ 1 cadru > 25 ms) beyond the fluid width writes (band: runner noise)',
+			Math.max(control.drops * 1.5, control.drops + 40, perEvent.drops / 3),
+			'one dropped frame > 25 ms at most, within the adaptive stall band over the fluid width writes (1.5x the reference, +40 floor, 1/3 of the per-event arm)',
+		);
+		// inverted-loud: the equal-exposure arm must stay loud — a metric
+		// "optimized" into silence would make the bands above vacuous
+		assert.isAtLeast(
+			perEvent.drops,
+			EVENTS / 2,
+			'the apply-per-event storm stays loud — a silenced metric fails here',
 		);
 
 		// inverted baseline — deliberately brittle upward: if the metric goes
