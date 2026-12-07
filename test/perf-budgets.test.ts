@@ -428,12 +428,12 @@ suite('perf budgets (N1–N5, N10)', () => {
 			assert.isBelow(
 				poolScript * SCRIPT_FRACTION,
 				naiveScriptMedian,
-				`scripting/pas ${poolScript.toFixed(3)} ms vs linear ${naiveScriptMedian.toFixed(3)} ms`,
+				`scripting/step ${poolScript.toFixed(3)} ms vs linear ${naiveScriptMedian.toFixed(3)} ms`,
 			);
 			assert.isBelow(
 				poolTotal * TOTAL_FRACTION,
 				naiveTotalMedian,
-				`(scripting+style+layout)/pas ${poolTotal.toFixed(3)} ms vs linear ${naiveTotalMedian.toFixed(3)} ms`,
+				`(scripting+style+layout)/step ${poolTotal.toFixed(3)} ms vs linear ${naiveTotalMedian.toFixed(3)} ms`,
 			);
 
 			// structural counters: a pool step rebinds the rows that enter and
@@ -550,13 +550,21 @@ suite('perf budgets (N1–N5, N10)', () => {
 				creations: creationOf(before, after),
 			}),
 		);
-		assert.isAtMost(quiet, 3, 'liniște în ≤ 3 cadre (counted, never ms)');
+		// non-vacuous: the quiet loop can also exit its frame cap with
+		// quiet = 0 ("never quiets") — without the floor below that would
+		// satisfy isAtMost(0, 3) and pass a settling failure
+		assert.isAtLeast(
+			quiet,
+			1,
+			'the jump quieted at all — a scenario that never quiets fails here',
+		);
+		assert.isAtMost(quiet, 3, 'quiets within 3 counted frames (never ms)');
 		assert.equal(
 			creationOf(before, after),
 			0,
-			'rânduri create = 0 — total recycling',
+			'rows created = 0 — total recycling',
 		);
-		assert.isAtMost(binds, POOL_SIZE, 'cel mult pool-ul rebind-uit o dată');
+		assert.isAtMost(binds, POOL_SIZE, 'at most the whole pool rebound once');
 		assert.isAtMost(renders, binds, 'rowsRendered ≤ rebind');
 	}).timeout(60000);
 
@@ -689,7 +697,7 @@ suite('perf budgets (N1–N5, N10)', () => {
 				assert.isAtMost(
 					created,
 					POOL_SIZE,
-					'noduri create ≤ poolSize per mount',
+					'nodes created ≤ poolSize per mount',
 				);
 			}
 			assert.isAtMost(
