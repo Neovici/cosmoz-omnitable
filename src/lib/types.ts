@@ -145,6 +145,11 @@ export interface HeaderRenderData {
 	headerFocused?: boolean;
 }
 
+/**
+ * Params of a row render. The values are the render contract and stay fresh;
+ * rows keep their identity and refresh in place, so a renderer deriving state
+ * from outside `params` must read that state live (see `HostRenderItem`).
+ */
 export interface ItemRenderParams extends GroupedListRowParams {
 	columns: Column[];
 	collapsedColumns: Column[];
@@ -175,6 +180,10 @@ export interface GroupRenderParams extends GroupedListGroupParams {
  * `.dataItem=${item}` + `.dataIndex` + `@click=${params.onItemClick}`
  * on the row element, and for selection a checkbox with
  * `.dataItem=${item}` / `@input=${params.onCheckboxChange}`.
+ *
+ * Rows no longer re-render as a side effect of selection or fold changes: state
+ * derived from outside `params` must be read live, never captured. The `params`
+ * values stay the render contract and stay fresh.
  */
 export type HostRenderItem = (
 	item: IndexedItem,
