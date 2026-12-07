@@ -27,6 +27,9 @@ export interface HeightCacheOptions<Item> {
  * `prefix(i)` sums the first `i` heights — the top edge of row `i`; row `i`
  * spans the half-open pixels `[prefix(i), prefix(i + 1))`. Heights must be
  * non-negative for `indexAt` to resolve.
+ *
+ * Row indexes are integers; a fractional index is floored (`Math.floor`)
+ * before use, so `prefix(2.5) === prefix(2)` and `set(2.5, h)` writes row 2.
  */
 export class Fenwick {
 	private readonly heights: number[];
@@ -63,26 +66,37 @@ export class Fenwick {
 		return this.prefix(this.count);
 	}
 
-	/** Sum of the first `i` heights (top edge of row `i`); clamped to [0, size]. */
+	/**
+	 * Sum of the first `i` heights (top edge of row `i`); clamped to [0, size].
+	 * A fractional index floors — see the integer-index contract on the class.
+	 */
 	prefix(index: number): number {
 		let sum = 0;
-		for (let i = Math.min(Math.max(index, 0), this.count); i > 0; i -= i & -i) {
+		for (
+			let i = Math.min(Math.max(Math.floor(index), 0), this.count);
+			i > 0;
+			i -= i & -i
+		) {
 			sum += this.tree[i];
 		}
 		return sum;
 	}
 
-	/** Replaces one height in O(log n). Out-of-range indexes are ignored. */
+	/**
+	 * Replaces one height in O(log n). Out-of-range indexes are ignored. A
+	 * fractional index floors — see the integer-index contract on the class.
+	 */
 	set(index: number, height: number): void {
-		if (index < 0 || index >= this.count) {
+		const row = Math.floor(index);
+		if (row < 0 || row >= this.count) {
 			return;
 		}
-		const delta = height - this.heights[index];
+		const delta = height - this.heights[row];
 		if (delta === 0) {
 			return;
 		}
-		this.heights[index] = height;
-		for (let i = index + 1; i <= this.count; i += i & -i) {
+		this.heights[row] = height;
+		for (let i = row + 1; i <= this.count; i += i & -i) {
 			this.tree[i] += delta;
 		}
 	}

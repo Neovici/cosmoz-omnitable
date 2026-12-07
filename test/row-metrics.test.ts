@@ -82,6 +82,16 @@ suite('row-metrics', () => {
 			expect(f.total).to.equal(276);
 		});
 
+		test('floors fractional indexes instead of hanging or corrupting', () => {
+			const f = new Fenwick(heights);
+			// prefix(2.5) used to loop forever: 2.5 & -2.5 === 2, then 0.5 & -0.5 === 0
+			expect(f.prefix(2.5)).to.equal(f.prefix(2));
+			expect(f.prefix(2.5)).to.equal(120);
+			f.set(2.5, 24);
+			expect(f.prefix(3)).to.equal(144);
+			expect(f.total).to.equal(288);
+		});
+
 		test('indexAt maps an offset to the row spanning it (half-open)', () => {
 			const f = new Fenwick([10, 10, 10, 10, 10]);
 			expect(f.indexAt(-1)).to.equal(0);
@@ -134,18 +144,39 @@ suite('row-metrics', () => {
 		});
 
 		test('stays fast on 10k rows (anti-regression)', () => {
-			const f = new Fenwick(
-					Array.from({ length: 10000 }, (_, i) => 20 + ((i * 31) % 40)),
+			const heights10k = Array.from(
+					{ length: 10000 },
+					(_, i) => 20 + ((i * 31) % 40),
 				),
+				f = new Fenwick(heights10k),
+				// O(n) reference: resolve an offset by scanning every row.
+				linearIndexAt = (offset: number): number => {
+					let i = 0,
+						remaining = offset;
+					while (i < heights10k.length && remaining >= heights10k[i]) {
+						remaining -= heights10k[i];
+						i += 1;
+					}
+					return i;
+				},
 				start = performance.now();
 			let acc = 0;
 			for (let i = 0; i < 10000; i += 1) {
 				acc += f.indexAt(i * 3.7);
 				acc += f.prefix(i % 10000);
 			}
-			const elapsed = performance.now() - start;
+			const elapsedIndex = performance.now() - start,
+				linearStart = performance.now();
+			for (let i = 0; i < 200; i += 1) {
+				acc += linearIndexAt((i / 200) * f.total);
+			}
+			const elapsedLinear = performance.now() - linearStart;
 			expect(acc).to.be.a('number');
-			expect(elapsed).to.be.lessThan(10);
+			// Wall-clock timing is noise-prone under CPU load (CI runs files in
+			// parallel), so assert the O(log n) shape against this same test's
+			// O(n) scan instead of a fixed millisecond budget: a tree op must
+			// cost under a tenth of one linear scan.
+			expect(elapsedIndex / 20000).to.be.lessThan(elapsedLinear / 200 / 10);
 		});
 	});
 
