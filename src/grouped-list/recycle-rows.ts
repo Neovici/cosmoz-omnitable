@@ -33,7 +33,8 @@ import './cosmoz-grouped-list-row';
 export type { PoolMetrics, RecycleRowsParams } from './recycle-rows-model';
 
 /**
- * A collected measurement, recorded with the binding it was delivered for.
+ * A collected measurement, carrying the `(item, index)` link it was delivered
+ * for — the flush only applies it while the slot still holds that link (H4).
  */
 interface PendingMeasure {
 	slot: number;
@@ -440,11 +441,12 @@ class RecycleRowsDirective extends AsyncDirective {
 	};
 
 	/**
-	 * The collected measurements land in the height model here - the one
-	 * write phase of the pipeline (A2). Each landed change self-compensates
-	 * per N6 (Q3f `edge`): the content below `changeStart` moves by `delta`,
-	 * so when that region reaches under the window threshold the rows on
-	 * screen jump unless `scrollTop` follows.
+	 * H4: a measurement lands only while the slot still holds the link it was
+	 * delivered for — the measure↔rebind race would otherwise attribute one
+	 * row's height to another index. Drops are counted, never silent. Each
+	 * landed change self-compensates per N6 (Q3f `edge`): the content below
+	 * `changeStart` moves by `delta`, so when that region reaches under the
+	 * window threshold the rows on screen jump unless `scrollTop` follows.
 	 */
 	private flushMeasures(): void {
 		if (this.pendingMeasures.length === 0) {
@@ -453,6 +455,16 @@ class RecycleRowsDirective extends AsyncDirective {
 		const pending = this.pendingMeasures;
 		this.pendingMeasures = [];
 		for (const measure of pending) {
+			const current = this.bindings[measure.slot];
+			if (
+				current === undefined ||
+				current.item !== measure.item ||
+				current.index !== measure.index ||
+				measure.index >= this.items.length
+			) {
+				this.poolMetrics.staleMeasuresDropped += 1;
+				continue;
+			}
 			const old = this.heights[measure.index],
 				delta = measure.height - old,
 				changeStart =
