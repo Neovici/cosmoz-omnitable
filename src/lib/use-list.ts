@@ -15,7 +15,7 @@ import type {
 	Item,
 } from './types';
 import { useRowMenu, type RowMenu } from './use-row-menu';
-import { indexSymbol, type TSelection } from './utils';
+import { getItemIndex, type TSelection } from './utils';
 import { onItemChange as _onItemChange } from './utils-data';
 
 export type { IndexedGroup, IndexedItem } from './types';
@@ -139,7 +139,9 @@ export const useList = ({
 				composed: true,
 				detail: {
 					item: current.dataItem,
-					index: current.dataIndex,
+					// read at call time: `dataIndex` froze the index at render; the
+					// fallback covers custom rows outside the processed pipeline
+					index: getItemIndex(current.dataItem) ?? current.dataIndex,
 				},
 			}),
 		);
@@ -174,7 +176,7 @@ export const useList = ({
 		renderItem: useMemo(
 			() =>
 				(item: IndexedItem, _flatIndex: number, params: GroupedListRowParams) =>
-					renderItem(item, item[indexSymbol], {
+					renderItem(item, getItemIndex(item)!, {
 						...params,
 						columns,
 						collapsedColumns,
@@ -210,7 +212,7 @@ export const useList = ({
 					_flatIndex: number,
 					params: GroupedListGroupParams,
 				) =>
-					renderGroup(group, group[indexSymbol], {
+					renderGroup(group, getItemIndex(group)!, {
 						...params,
 						columns,
 						onCheckboxChange,

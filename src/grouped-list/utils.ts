@@ -5,9 +5,11 @@ export interface GroupItem<T = unknown> {
 	[key: string]: unknown;
 }
 
-const symbols = {
-	group: Symbol('group'),
-};
+const itemGroups = new WeakMap<Item, GroupItem<Item>>();
+
+/** The group `prepareData` last flattened `item` under; never stored on the item. */
+const getItemGroup = (item: Item): GroupItem<Item> | undefined =>
+	itemGroups.get(item);
 
 const isGroup = (item: unknown): item is GroupItem =>
 	item ? (item as GroupItem).items instanceof Array : false;
@@ -56,9 +58,10 @@ const prepareData = <T extends Item>(
 				}
 				return acc.concat(
 					item,
-					groupItem.items.map((i) =>
-						Object.assign(i as Item, { [symbols.group]: item }),
-					),
+					groupItem.items.map((i) => {
+						itemGroups.set(i, groupItem);
+						return i;
+					}),
 				);
 			}
 
@@ -77,4 +80,4 @@ const prepareData = <T extends Item>(
 
 const byReference = <T>(a: T, b: T): boolean => a === b;
 
-export { byReference, isGroup, prepareData, symbols };
+export { byReference, getItemGroup, isGroup, prepareData };
