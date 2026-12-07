@@ -3,10 +3,12 @@ import { timeOut } from '@polymer/polymer/lib/utils/async.js';
 import { Debouncer } from '@polymer/polymer/lib/utils/debounce.js';
 import { enqueueDebouncer } from '@polymer/polymer/lib/utils/flush.js';
 
+// The header menu is a cosmoz-dropdown: no close() there (that was
+// paper-dropdown-menu's API) and its open flag is kept internally.
 const getCloseableParent = (el) => {
 	if (!el) return null;
 
-	return typeof el.close === 'function'
+	return typeof el.close === 'function' || el.matches('cosmoz-dropdown')
 		? el
 		: getCloseableParent(el.parentElement);
 };
@@ -333,9 +335,20 @@ export const rangeInputMixin = (base) =>
 		_closeParent(input) {
 			const parent = getCloseableParent(input);
 
-			if (parent) {
+			if (!parent) return;
+
+			if (typeof parent.close === 'function') {
 				parent.close();
+				return;
 			}
+
+			// hidePopover closes now; the keydown is the dropdown's own close
+			// gesture (Escape, captured on document) and resets its open flag,
+			// or the next click on the header gets swallowed.
+			parent.shadowRoot?.querySelector('[popover]')?.hidePopover();
+			input.dispatchEvent(
+				new KeyboardEvent('keydown', { key: 'Escape', composed: true }),
+			);
 		}
 
 		_onDropdownOpenedChanged({ currentTarget, type, detail }) {
