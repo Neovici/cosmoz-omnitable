@@ -229,9 +229,10 @@ export const useList = ({
 						onRowMenu: render.onRowMenu,
 						onRowContextMenu: render.onRowContextMenu,
 					}),
-			// A4/A5: identity = the real render input (the host renderer)
-			// alone; everything else reads live from `render` above.
-			[renderItem],
+			// A4/A5: identity = the real render inputs (the host renderer, and
+			// `rowPartFn` — it stamps the row's `part` string and has no other
+			// invalidation channel); everything else reads live from `render`.
+			[renderItem, rowPartFn],
 		),
 		renderGroup: useMemo(
 			() =>

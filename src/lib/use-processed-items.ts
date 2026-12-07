@@ -1,5 +1,5 @@
 import { invoke } from '@neovici/cosmoz-utils/function';
-import { useCallback, useEffect, useMemo } from '@pionjs/pion';
+import { useCallback, useEffect, useMemo, useRef } from '@pionjs/pion';
 import type { GroupItem } from '../grouped-list/utils';
 import { genericSorter } from './generic-sorter';
 import type { Item } from './types';
@@ -11,6 +11,24 @@ const sortBy =
 		<T>(valueFn: (item: T) => unknown, descending: boolean | undefined) =>
 		(a: T, b: T) =>
 			genericSorter(valueFn(a), valueFn(b)) * (descending ? -1 : 1),
+	/**
+	 * Same id + same members ⇒ the previous wrapper: a column-set change
+	 * re-normalizes the columns and re-groups as a side effect, and a fresh
+	 * wrapper would re-render every group row for it.
+	 */
+	reuseGroups = (
+		previous: GroupedResult[],
+		grouped: GroupedResult[],
+	): GroupedResult[] =>
+		grouped.map((group) => {
+			const before = previous.find((candidate) => candidate.id === group.id);
+			return before !== undefined &&
+				before.name === group.name &&
+				before.items.length === group.items.length &&
+				before.items.every((item, index) => item === group.items[index])
+				? before
+				: group;
+		}),
 	kebab = (input: string) =>
 		input.replace(/([a-z0-9])([A-Z])/gu, '$1-$2').toLowerCase(),
 	notifyChanges = (
@@ -159,6 +177,8 @@ export const useProcessedItems = ({
 				Object.values(filterFunctions).every((filterFn) => filterFn(item)),
 			);
 		}, [data, filterFunctions, noLocalFilter]),
+		// the wrappers `reuseGroups` may hand back instead of minting anew
+		groupsRef = useRef<GroupedResult[]>([]),
 		// todo: extract function
 
 		processedItems = useMemo<(Item | GroupItem<Item>)[]>(() => {
@@ -218,25 +238,27 @@ export const useProcessedItems = ({
 					),
 				);
 
-				if (!sortOnColumn || noLocalSort) {
-					return groupedResults;
-				}
-
-				return groupedResults
-					.filter((group) => Array.isArray(group.items))
-					.map((group) => {
-						group.items.sort(
-							sortBy(
-								(a) =>
-									sortOnColumn.getComparableValue!(
-										{ ...sortOnColumn, valuePath: sortOnColumn.sortOn },
-										a,
-									),
-								descending,
-							),
-						);
-						return group;
-					});
+				const regrouped =
+						!sortOnColumn || noLocalSort
+							? groupedResults
+							: groupedResults
+									.filter((group) => Array.isArray(group.items))
+									.map((group) => {
+										group.items.sort(
+											sortBy(
+												(a) =>
+													sortOnColumn.getComparableValue!(
+														{ ...sortOnColumn, valuePath: sortOnColumn.sortOn },
+														a,
+													),
+												descending,
+											),
+										);
+										return group;
+									}),
+					reused = reuseGroups(groupsRef.current!, regrouped);
+				groupsRef.current = reused;
+				return reused;
 			}
 
 			return filteredItems;

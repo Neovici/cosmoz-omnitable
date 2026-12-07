@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from '@pionjs/pion';
+import { isGroup } from '../grouped-list/utils';
 import type { Column } from './types';
 import { useSettle } from './use-settle';
 
@@ -6,6 +7,8 @@ import { useSettle } from './use-settle';
 type GroupedListEl = HTMLElement;
 
 interface RowElement extends HTMLElement {
+	/** The flat item the slot is bound to — group rows carry a `GroupItem`. */
+	item?: unknown;
 	/** The `.rev` invalidation token (A5.1); a fresh identity re-renders. */
 	rev?: unknown;
 }
@@ -70,12 +73,44 @@ const patchSet = (
 };
 
 /**
- * A4's prompt pass: the full set patches its carrier immediately (a column
- * edit rides it — `editable` must reach the cells within its own frame), and
- * a row exposing no target for a changed set has no channel to patch and
- * re-renders once instead (a custom `renderItem`, the mini card). The
- * re-render stays prompt on purpose: `test/resize-rerender.test.js` pins it
- * to the very frames of the change.
+ * One row's prompt patch: the full set writes its carrier immediately (a
+ * column edit rides it — `editable` must reach the cells within its own
+ * frame); `true` when the row exposes no target for a changed set and has no
+ * channel to patch — it re-renders once instead (a custom `renderItem`, the
+ * mini card), prompt on purpose: `test/resize-rerender.test.js` pins the
+ * re-render to the very frames of the change.
+ */
+const promptRow = (
+	row: RowElement,
+	sets: ColumnSets,
+	touched: Touched,
+): boolean => {
+	if (touched.columns) {
+		const itemRow = ownTarget<ColumnsCarrier>(row, 'cosmoz-omnitable-item-row');
+		if (itemRow != null) {
+			itemRow.columns = sets.columns;
+		} else {
+			return true;
+		}
+	}
+	if (
+		touched.collapsed &&
+		ownTarget(row, 'cosmoz-omnitable-item-expand') == null
+	) {
+		return true;
+	}
+	if (touched.minis && ownTarget(row, 'cosmoz-omnitable-item-minis') == null) {
+		return true;
+	}
+	return false;
+};
+
+/**
+ * A4's prompt pass over the mounted rows. Group rows sit out the fallback:
+ * the default `renderGroup` reads none of the three sets, so a set change is
+ * no render input of theirs (measured: 6 group re-renders per hide gesture) —
+ * and a custom `renderGroup` that renders the sets has no channel here either
+ * (it exposes a carrier or reads live).
  */
 const patchPrompt = (
 	groupedList: GroupedListEl,
@@ -85,31 +120,7 @@ const patchPrompt = (
 	// one token per pass — the same identity renders nothing (pion's `===`)
 	const token = {};
 	for (const row of rowsOf(groupedList)) {
-		let rerender = false;
-		if (touched.columns) {
-			const itemRow = ownTarget<ColumnsCarrier>(
-				row,
-				'cosmoz-omnitable-item-row',
-			);
-			if (itemRow != null) {
-				itemRow.columns = sets.columns;
-			} else {
-				rerender = true;
-			}
-		}
-		if (
-			touched.collapsed &&
-			ownTarget(row, 'cosmoz-omnitable-item-expand') == null
-		) {
-			rerender = true;
-		}
-		if (
-			touched.minis &&
-			ownTarget(row, 'cosmoz-omnitable-item-minis') == null
-		) {
-			rerender = true;
-		}
-		if (rerender) {
+		if (!isGroup(row.item) && promptRow(row, sets, touched)) {
 			row.rev = token;
 		}
 	}

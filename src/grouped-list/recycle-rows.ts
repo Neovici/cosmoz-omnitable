@@ -49,6 +49,7 @@ interface MeasureTally {
 	applied: number;
 	staleMeasuresDropped: number;
 	measured: Set<number>;
+	binds: number;
 }
 
 /**
@@ -69,6 +70,9 @@ const metricsView = (tally: MeasureTally): PoolMetrics =>
 		},
 		get measuredIndexes(): ReadonlySet<number> {
 			return new Set(tally.measured);
+		},
+		get binds(): number {
+			return tally.binds;
 		},
 	});
 
@@ -177,6 +181,7 @@ class RecycleRowsDirective extends AsyncDirective {
 		applied: 0,
 		staleMeasuresDropped: 0,
 		measured: new Set<number>(),
+		binds: 0,
 	};
 	private readonly poolMetrics: PoolMetrics = metricsView(this.tally);
 
@@ -1098,6 +1103,7 @@ class RecycleRowsDirective extends AsyncDirective {
 			return;
 		}
 		this.bindings[slot] = { item, index, renderFn: this.renderRow, renderCtx };
+		this.tally.binds += 1;
 		// Batched property sets: exactly one row re-render (R1.o).
 		row.item = item;
 		row.index = index;

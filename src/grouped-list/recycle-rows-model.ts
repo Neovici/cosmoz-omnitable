@@ -66,6 +66,8 @@ export interface PoolMetrics {
 	readonly staleMeasuresDropped: number;
 	/** Indexes whose height-model entry received a measurement, ever. */
 	readonly measuredIndexes: ReadonlySet<number>;
+	/** Rebind commits (the guard quadruple moved) — one row render each. */
+	readonly binds: number;
 }
 
 /**
