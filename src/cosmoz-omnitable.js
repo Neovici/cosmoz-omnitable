@@ -82,6 +82,7 @@ customElements.define(
 			'compact',
 			'inline',
 			'enable-select-all',
+			'max-toolbar-items',
 		],
 	}),
 );
