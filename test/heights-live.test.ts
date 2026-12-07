@@ -75,7 +75,7 @@ interface PoolRoute {
 
 const poolRoute = async (
 	items: RowItem[],
-	params: { measure?: 'ro' | 'sync' } = {},
+	params: { measure?: 'ro' | 'sync'; estimatedRowHeight?: number } = {},
 ): Promise<PoolRoute> => {
 	const outer = await fixture<HTMLElement>(html`<div></div>`),
 		draw = (data: RowItem[]) =>
@@ -383,5 +383,87 @@ suite('live row measurement (H3/H4/H5)', () => {
 		);
 		assert.closeTo(scrollDelta, 400, 0.5, 'sync control: exactly one delta');
 		assert.closeTo(anchorShiftTopPx, 0, 0.5, 'sync control: 0 px anchor drift');
+	}).timeout(30000);
+
+	/**
+	 * Review #1276's identity-change edge: a measurement whose N6 rule skips
+	 * the compensation (its old bottom sits exactly on the window threshold)
+	 * still remaps the threshold — onto the row just measured in this very
+	 * flush. Re-anchoring then holds an anchor that was not calibrated before
+	 * the frame, and the estimate refit moves the scroll under it. The stamp
+	 * is per key and re-checked on the anchor CURRENT at apply time, so the
+	 * remapped row keeps the first-calibration exemption and pixels stay the
+	 * source of truth. Hand-driven ResizeObserver: measured/unmeasured rows
+	 * are chosen exactly.
+	 */
+	test('a threshold remapped into an unmeasured row never moves the scroll', async () => {
+		const realRO = window.ResizeObserver,
+			deliveries: ((entries: ResizeObserverEntry[]) => void)[] = [];
+		class FakeRO {
+			readonly targets = new Set<Element>();
+			constructor(callback: ResizeObserverCallback) {
+				deliveries.push((entries) => callback(entries, this));
+			}
+			observe(target: Element): void {
+				this.targets.add(target);
+			}
+			unobserve(target: Element): void {
+				this.targets.delete(target);
+			}
+			disconnect(): void {
+				this.targets.clear();
+			}
+		}
+		window.ResizeObserver = FakeRO as unknown as typeof ResizeObserver;
+		try {
+			// 60 × 40 px against a 40 px estimate: unmeasured rows price at the
+			// measured average ONLY after a refit, so the refit is what would
+			// move an uncalibrated anchor's prefix.
+			const route = await poolRoute(makeItems(60, 40), {
+					estimatedRowHeight: 40,
+				}),
+				rowAt = (index: number): RowEl =>
+					route.rows().find((row) => row.index === index)!,
+				deliver = (row: RowEl, height: number) =>
+					deliveries[deliveries.length - 1]([
+						{
+							target: row,
+							borderBoxSize: [{ blockSize: height }],
+						} as unknown as ResizeObserverEntry,
+					]);
+			// every row but 4 and 9 measures 40 — row 10 (the threshold below)
+			// is calibrated, row 4 keeps its estimate above the window
+			for (const index of [0, 1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15]) {
+				deliver(rowAt(index), 40);
+			}
+			await settle(3);
+			route.scroller.scrollTop = 400;
+			await settle(3);
+
+			// Row 9 grows 40 → 440: its old bottom sits exactly on the 400 px
+			// threshold, so the N6 rule skips the compensation — and the model
+			// change remaps the threshold onto row 9, measured in THIS flush.
+			deliver(rowAt(9), 440);
+			await settle(5);
+
+			// The refit re-prices unmeasured row 4 (40 → the 66.7 px average),
+			// moving row 9's prefix — the compensation the stamp must refuse.
+			assert.closeTo(
+				route.scroller.scrollTop,
+				400,
+				0.5,
+				'scrollTop is untouched — pixels stay the source of truth under an uncalibrated anchor',
+			);
+			// eslint-disable-next-line no-console
+			console.log(
+				'[anchor-stability]',
+				JSON.stringify({
+					measure: 'ro-remap',
+					scrollTop: route.scroller.scrollTop,
+				}),
+			);
+		} finally {
+			window.ResizeObserver = realRO;
+		}
 	}).timeout(30000);
 });

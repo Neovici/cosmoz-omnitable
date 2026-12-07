@@ -18,7 +18,9 @@ export const useLayout = ({
 	config,
 }: UseLayoutParams): (number | undefined)[] =>
 	useMemo(() => {
-		if (!Array.isArray(config) || canvasWidth == null || canvasWidth === 0) {
+		// `<= 0`: the first render precedes the canvas measurement — there is
+		// no layout yet, never a "every column collapsed" answer.
+		if (!Array.isArray(config) || canvasWidth == null || canvasWidth <= 0) {
 			return [];
 		}
 

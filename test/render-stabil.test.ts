@@ -388,6 +388,49 @@ suite('stable row rendering', () => {
 		);
 	});
 
+	test('shift-range-resolves-a-dead-endpoint-by-key', async () => {
+		const items = Array.from({ length: 10 }, (_, id) => ({
+				id,
+				name: `row ${id}`,
+			})),
+			{ outer, list } = await mountList(
+				items,
+				(item) =>
+					html`<div class="content" style="height: 40px">${item.name}</div>`,
+				400,
+			);
+		await waitUntil(() => rowsOf(outer).length === items.length);
+
+		// an immutable refresh: every ref dies, the ids survive
+		const refreshed = items.map((item) => ({ ...item, name: `v2 ${item.id}` }));
+		list.data = refreshed;
+		await waitUntil(() =>
+			rowsOf(outer).some((row) => row.item === refreshed[0]),
+		);
+		await frames();
+
+		// the anchor is live; the endpoint is the dead ref a stale row
+		// captured before the refresh (S4.c). `flatData.indexOf` on it
+		// collapsed the span to a no-op (1 selected instead of 6).
+		list.select(refreshed[0]);
+		await frames();
+		const heldRange = list.toggleSelectTo;
+		heldRange(items[5], true);
+		await frames();
+
+		const selected = list.selectedItems;
+		assert.deepEqual(
+			selected,
+			refreshed.slice(0, 6),
+			'the span runs 0→5 over the current view — the endpoint resolved key → ref at call',
+		);
+		assert.deepEqual(
+			selected.filter((item) => !refreshed.includes(item)),
+			[],
+			'0 orphans in the selection',
+		);
+	});
+
 	test('render-item-identity-rerenders-mounted-rows-once', async () => {
 		const items = Array.from({ length: 20 }, (_, id) => ({
 				id,

@@ -56,7 +56,7 @@ interface SelectionLive {
 	liveByKey: Map<ItemKey, Item | GroupItem<Item>> | undefined;
 	/** The data identity `liveByKey` was built for. */
 	liveFor: (Item | GroupItem<Item>)[] | undefined;
-	/** A data universe has been seen — distinguishes "not yet" from "empty". */
+	/** A non-empty universe has been seen — distinguishes "not yet" from "empty". */
 	seenData: boolean;
 }
 
@@ -107,10 +107,10 @@ const liveRefOf = (
 	item: Item | GroupItem<Item>,
 ): Item | GroupItem<Item> | undefined => {
 	const data = live.dataOf ? live.dataOf() : live.data;
-	// A commit issued before the first `data` render sees no universe (the
-	// render carrying it is still queued) — with nothing to gate against, the
-	// captured ref is the best guess and the flatData pass drops any orphan
-	// later. Once a universe has been seen, an empty `data` is a REAL empty
+	// A commit before any non-empty universe has nothing to gate against (the
+	// render carrying the first data is still queued) — the captured ref is
+	// the best guess and the flatData pass drops any orphan later. Once a
+	// non-empty universe has been seen, an empty `data` is a REAL empty
 	// universe: the commit is gated like any other and abandoned — the
 	// fallback must not mint dead keys over it.
 	if (!Array.isArray(data) || (data.length === 0 && !live.seenData)) {
@@ -395,20 +395,30 @@ export const useSelectedItems = ({
 				const { flatData, compareItemsFn, lastSelection } = live;
 				if (!flatData) return;
 
+				// Key → ref at call (A5.2/A9.3), like `select`/`deselect`: the
+				// range endpoint resolves to the live item — `flatData.indexOf`
+				// on a dead ref collapses the span to a no-op — and a key that
+				// left the data abandons the range.
+				const target = liveRefOf(live, item);
+				if (target === undefined) {
+					return;
+				}
 				const last = lastSelection
 					? flatData.findIndex((i) => compareItemsFn(i, lastSelection))
 					: -1;
 				if (last < 0) {
-					return toggleSelect(item, selected);
+					return toggleSelect(target, selected);
 				}
-				const [from, to] = [last, flatData.indexOf(item)].sort((a, b) => a - b);
+				const [from, to] = [last, flatData.indexOf(target)].sort(
+					(a, b) => a - b,
+				);
 				flatData.slice(from, to + 1).forEach((entry, i, items) => {
 					if (i > 0 && i < items.length - 1 && isGroup(entry)) {
 						return;
 					}
 					toggleSelect(entry, selected);
 				});
-				live.lastSelection = item;
+				live.lastSelection = target;
 			},
 			[toggleSelect],
 		);
