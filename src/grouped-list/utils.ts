@@ -1,34 +1,13 @@
 import { Item } from '../lib/types';
 
-export interface ItemState {
-	expanded?: boolean;
-	folded?: boolean;
-}
-
 export interface GroupItem<T = unknown> {
 	items?: T[];
 	[key: string]: unknown;
 }
 
-export type ItemsState = WeakMap<Item, ItemState>;
-
 const symbols = {
 	group: Symbol('group'),
 };
-
-const getItemState = (item: Item, itemsState: ItemsState): ItemState => {
-	if (!itemsState.has(item)) {
-		itemsState.set(item, {});
-	}
-
-	return itemsState.get(item)!;
-};
-
-const isExpanded = (item: Item, itemsState: ItemsState): boolean =>
-	Boolean(getItemState(item, itemsState).expanded);
-
-const isFolded = (group: Item, itemsState: ItemsState): boolean =>
-	Boolean(getItemState(group, itemsState).folded);
 
 const isGroup = (item: unknown): item is GroupItem =>
 	item ? (item as GroupItem).items instanceof Array : false;
@@ -52,7 +31,7 @@ const _assertDataIsHomogeneous = (data: unknown[]): void => {
 const prepareData = <T extends Item>(
 	data: T[] | GroupItem<T>[],
 	displayEmptyGroups: boolean,
-	itemsState: ItemsState,
+	isFolded: (group: Item) => boolean,
 ): (T | GroupItem<T>)[] | undefined => {
 	if (!Array.isArray(data)) {
 		return;
@@ -72,7 +51,7 @@ const prepareData = <T extends Item>(
 
 			// groups with items
 			if (groupItem.items.length) {
-				if (getItemState(item, itemsState).folded) {
+				if (isFolded(item)) {
 					return acc.concat(item);
 				}
 				return acc.concat(
@@ -96,26 +75,6 @@ const prepareData = <T extends Item>(
 	return flatData;
 };
 
-const callFn = <T, A extends unknown[]>(
-	fn: ((...args: A) => T) | T,
-	...args: A
-): T => {
-	if (typeof fn === 'function') {
-		return (fn as (...args: A) => T)(...args);
-	}
-
-	return fn as T;
-};
-
 const byReference = <T>(a: T, b: T): boolean => a === b;
 
-export {
-	byReference,
-	callFn,
-	getItemState,
-	isExpanded,
-	isFolded,
-	isGroup,
-	prepareData,
-	symbols,
-};
+export { byReference, isGroup, prepareData, symbols };
