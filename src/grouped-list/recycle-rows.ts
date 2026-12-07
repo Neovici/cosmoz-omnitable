@@ -49,6 +49,12 @@ interface MetricsHost extends HTMLElement {
 }
 
 /**
+ * A per-kind average must move this many px before unmeasured rows are
+ * re-priced; sub-pixel drift is invisible and not worth an O(items) refit.
+ */
+const REFIT_MIN_DELTA = 0.5;
+
+/**
  * Microtasks to drain before the H5 forced measurement: pion commits each
  * render through its own read→write→write chain (~3 hops per nested render).
  */
@@ -129,6 +135,8 @@ class RecycleRowsDirective extends AsyncDirective {
 	private ro: ResizeObserver | undefined;
 	private pendingMeasures: PendingMeasure[] = [];
 	private syncMeasureQueued = false;
+	/** Set when a per-kind average moves enough to re-price unmeasured rows. */
+	private estimatesMoved = false;
 	private readonly poolMetrics: PoolMetrics = {
 		collected: 0,
 		applied: 0,
@@ -165,7 +173,12 @@ class RecycleRowsDirective extends AsyncDirective {
 		// R2.e: at least one row of runway on both sides — without the top one
 		// Shift+Tab escapes at the first visible row (measured).
 		this.overscan = Math.max(1, params.overscan ?? 5);
-		this.estimatedRowHeight = params.estimatedRowHeight ?? 48;
+		const estimatedRowHeight = params.estimatedRowHeight ?? 48;
+		if (estimatedRowHeight !== this.estimatedRowHeight) {
+			// A new default re-prices every unmeasured row.
+			this.estimatesMoved = true;
+		}
+		this.estimatedRowHeight = estimatedRowHeight;
 
 		const items = params.items ?? [];
 		if (items !== this.items) {
@@ -184,7 +197,7 @@ class RecycleRowsDirective extends AsyncDirective {
 			return noChange;
 		}
 		this.resizePool();
-		this.sync(true);
+		this.sync();
 		if (this.measureMode === 'sync') {
 			this.queueSyncMeasure();
 		}
@@ -309,7 +322,7 @@ class RecycleRowsDirective extends AsyncDirective {
 			) {
 				return;
 			}
-			this.sync(true);
+			this.sync();
 		});
 	};
 
@@ -338,7 +351,7 @@ class RecycleRowsDirective extends AsyncDirective {
 				this.applyReanchor(anchor);
 			}
 			this.resizePool();
-			this.sync(true);
+			this.sync();
 		});
 	}
 
@@ -512,7 +525,7 @@ class RecycleRowsDirective extends AsyncDirective {
 			// H2: re-applied after the LAST model change — compensating only
 			// before the forced measure still leaves the anchor adrift (52 px).
 			this.applyReanchor(anchor);
-			this.sync(true);
+			this.sync();
 		};
 		queueMicrotask(drain);
 	}
@@ -544,7 +557,8 @@ class RecycleRowsDirective extends AsyncDirective {
 		const key = cacheKey(item),
 			kind = kindOf(item),
 			seen = this.counted.get(key),
-			stat = this.averages.get(kind) ?? { sum: 0, count: 0 };
+			stat = this.averages.get(kind) ?? { sum: 0, count: 0 },
+			before = stat.count > 0 ? stat.sum / stat.count : this.estimatedRowHeight;
 		if (seen === undefined) {
 			stat.sum += height;
 			stat.count += 1;
@@ -553,18 +567,23 @@ class RecycleRowsDirective extends AsyncDirective {
 		}
 		this.counted.set(key, { kind, height });
 		this.averages.set(kind, stat);
+		if (Math.abs(stat.sum / stat.count - before) >= REFIT_MIN_DELTA) {
+			this.estimatesMoved = true;
+		}
 	}
 
 	/**
 	 * A moved per-kind average re-prices every unmeasured row (H2 re-anchors).
+	 * Amortized off the per-frame path: the frame only checks a flag, the
+	 * O(items) rebuild runs when an average actually moved (review #1273
+	 * problem 6).
 	 */
 	private refitEstimates(): void {
-		for (let i = 0; i < this.items.length; i += 1) {
-			if (this.cache.get(this.items[i]) !== this.heights[i]) {
-				this.rebuildModel();
-				return;
-			}
+		if (!this.estimatesMoved) {
+			return;
 		}
+		this.estimatesMoved = false;
+		this.rebuildModel();
 	}
 
 	private pruneCounts(items: readonly Flat[]): void {
@@ -682,8 +701,7 @@ class RecycleRowsDirective extends AsyncDirective {
 	}
 
 	/**
-	 * Binds the sliding window and, on a `full` pass (data change), re-validates
-	 * the parked pairings. The
+	 * Binds the sliding window and re-validates the parked pairings. The
 	 * window is geometric (R2.e): the visible rows plus `overscan` rows above
 	 * and below — never an estimate-times-viewport count, which would park rows
 	 * the user can see as soon as `estimatedRowHeight` drifts. Slot assignment
@@ -691,7 +709,7 @@ class RecycleRowsDirective extends AsyncDirective {
 	 * pairing across scrolls (Q1e); the only deviations live around the
 	 * focus-pinned row (R2.c).
 	 */
-	private sync(full: boolean): void {
+	private sync(): void {
 		const { items, rows, bindings } = this,
 			count = items.length,
 			pool = rows.length;
@@ -748,25 +766,23 @@ class RecycleRowsDirective extends AsyncDirective {
 		if (pinned >= 0) {
 			claimed.add(pinned);
 		}
-		if (full) {
-			const natural = new Map<number, number>();
-			for (let i = windowEnd; i < spanEnd; i += 1) {
-				natural.set(i % pool, i);
+		const natural = new Map<number, number>();
+		for (let i = windowEnd; i < spanEnd; i += 1) {
+			natural.set(i % pool, i);
+		}
+		for (let slot = 0; slot < pool; slot += 1) {
+			if (claimed.has(slot)) {
+				continue;
 			}
-			for (let slot = 0; slot < pool; slot += 1) {
-				if (claimed.has(slot)) {
-					continue;
-				}
-				const binding = bindings[slot];
-				if (binding !== undefined && this.isLive(binding)) {
-					// Parked pairing survives; re-applied so renderFn/ctx churn
-					// still reaches the row.
-					this.bindSlot(slot, binding.item, binding.index);
-					continue;
-				}
-				const at = natural.get(slot);
-				this.bindSlot(slot, at === undefined ? undefined : items[at], at ?? -1);
+			const binding = bindings[slot];
+			if (binding !== undefined && this.isLive(binding)) {
+				// Parked pairing survives; re-applied so renderFn/ctx churn
+				// still reaches the row.
+				this.bindSlot(slot, binding.item, binding.index);
+				continue;
 			}
+			const at = natural.get(slot);
+			this.bindSlot(slot, at === undefined ? undefined : items[at], at ?? -1);
 		}
 		for (let slot = 0; slot < pool; slot += 1) {
 			this.applyPark(slot, first, windowEnd);
