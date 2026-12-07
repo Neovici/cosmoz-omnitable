@@ -41,6 +41,23 @@ export interface RecycleRowsParams {
 }
 
 /**
+ * Live measurement-pipeline counters, published on the host element as
+ * `recycleRowsMetrics` — the observable behind the H3/H4 contracts (which
+ * indexes ever measured, and which deliveries died in the measure↔rebind
+ * race).
+ */
+export interface PoolMetrics {
+	/** ResizeObserver entries collected at delivery (write-free callback). */
+	collected: number;
+	/** Measurements validated and written into the height model. */
+	applied: number;
+	/** H4: dropped — the binding changed between delivery and flush. */
+	staleMeasuresDropped: number;
+	/** Indexes whose height-model entry received a measurement, ever. */
+	measuredIndexes: Set<number>;
+}
+
+/**
  * Capacity floor: rows may render shorter than the estimate and the pool must
  * still cover a viewport, so visible-row counting divides by this, never by
  * `estimatedRowHeight`.
