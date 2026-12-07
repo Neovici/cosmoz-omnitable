@@ -40,6 +40,9 @@ interface OmnitableEl extends HTMLElement {
 	setSortOn(name?: string): void;
 	setDescending(value?: boolean): void;
 	setFilterState(name: string, state: unknown): void;
+	compareItemsFn?: (a: NameItem, b: NameItem) => boolean;
+	selectItem(item: NameItem): void;
+	replaceItem(oldItem: NameItem, newItem: NameItem): void;
 }
 
 interface GroupedListEl extends HTMLElement {
@@ -95,6 +98,20 @@ const isOmnitable = (el: unknown): el is OmnitableEl =>
 			></cosmoz-omnitable-column>
 		</cosmoz-omnitable>
 	`,
+	chainedFixture = html`
+		<cosmoz-omnitable .resizeSpeedFactor=${1}>
+			<cosmoz-omnitable-column
+				name="editName"
+				value-path="name"
+				editable
+			></cosmoz-omnitable-column>
+			<cosmoz-omnitable-column
+				name="editTitle"
+				value-path="title"
+				editable
+			></cosmoz-omnitable-column>
+		</cosmoz-omnitable>
+	`,
 	mount = async (
 		template: ReturnType<typeof html>,
 		data: NameItem[],
@@ -106,7 +123,7 @@ const isOmnitable = (el: unknown): el is OmnitableEl =>
 		}
 		return omnitable;
 	},
-	captureChanges = (omnitable: OmnitableEl): ChangeDetail[] => {
+	captureChanges = (omnitable: HTMLElement): ChangeDetail[] => {
 		const changes: ChangeDetail[] = [];
 		omnitable.addEventListener('column-item-changed', (event) => {
 			if (!(event instanceof CustomEvent)) {
@@ -124,6 +141,10 @@ const isOmnitable = (el: unknown): el is OmnitableEl =>
 		input.dispatchEvent(new Event('change'));
 		await nextFrame();
 	},
+	rowCheckbox = (omnitable: OmnitableEl): HTMLInputElement =>
+		omnitable.shadowRoot!.querySelector<HTMLInputElement>(
+			'.itemRow .checkbox',
+		)!,
 	keysOf = (items: NameItem[]) => items.map((item) => Reflect.ownKeys(item));
 
 ignoreResizeObserverLoopErrors(setup, teardown);
@@ -318,5 +339,163 @@ suite('immutable editing', () => {
 		rows[2].click();
 		assert.strictEqual(clicks[1].item, omnitable.sortedFilteredGroupedItems[2]);
 		assert.equal(clicks[1].index, 2);
+	});
+
+	test('two edits in one task chain onto each other (F2)', async () => {
+		const data: NameItem[] = [{ id: 1, name: 'Ada', title: 'Countess' }],
+			omnitable = await mount(chainedFixture, data),
+			changes = captureChanges(omnitable),
+			inputOf = (cell: string) =>
+				omnitable.shadowRoot!.querySelector<EditInput>(
+					`.itemRow-cell[name="${cell}"] cosmoz-input`,
+				)!,
+			nameInput = inputOf('editName'),
+			titleInput = inputOf('editTitle');
+
+		nameInput.value = 'Ada EDITED';
+		titleInput.value = 'Countess EDITED';
+		// same task: no render between the two commits
+		nameInput.dispatchEvent(new Event('change'));
+		titleInput.dispatchEvent(new Event('change'));
+		await nextFrame();
+
+		assert.equal(changes.length, 2);
+		assert.equal(changes[0].newItem.name, 'Ada EDITED');
+		assert.equal(
+			changes[0].newItem.title,
+			'Countess',
+			'the first commit lands on the pre-edit item',
+		);
+		assert.strictEqual(
+			changes[1].item,
+			changes[0].newItem,
+			'the second commit chains off the first',
+		);
+		assert.equal(
+			changes[1].newItem.name,
+			'Ada EDITED',
+			'the first edit must survive the second commit',
+		);
+		assert.equal(changes[1].newItem.title, 'Countess EDITED');
+	});
+
+	test('applying newItem drops the checkmark with the default comparator (F1)', async () => {
+		const data: NameItem[] = [{ id: 1, name: 'Alice' }],
+			omnitable = await mount(editableFixture, data),
+			changes = captureChanges(omnitable);
+
+		omnitable.selectItem(data[0]);
+		await nextFrame();
+		assert.isTrue(rowCheckbox(omnitable).checked, 'the row starts checked');
+
+		await editCell(omnitable, 'EDITED');
+		omnitable.replaceItem(changes[0].item, changes[0].newItem);
+		await nextFrame();
+		await nextFrame();
+
+		// real behavior with the default `byReference` comparator: applying
+		// `newItem` changes identity, so the edited selected row loses its checkmark
+		assert.isFalse(rowCheckbox(omnitable).checked);
+	});
+
+	test('an id compareItemsFn keeps the checkmark across edits (F1)', async () => {
+		const data: NameItem[] = [{ id: 1, name: 'Alice' }],
+			omnitable = await mount(editableFixture, data),
+			changes = captureChanges(omnitable);
+
+		omnitable.compareItemsFn = (a, b) => a.id === b.id;
+		omnitable.selectItem(data[0]);
+		await nextFrame();
+		assert.isTrue(rowCheckbox(omnitable).checked, 'the row starts checked');
+
+		await editCell(omnitable, 'EDITED');
+		omnitable.replaceItem(changes[0].item, changes[0].newItem);
+		await nextFrame();
+		await nextFrame();
+
+		assert.isTrue(
+			rowCheckbox(omnitable).checked,
+			'the existing selection remap preserves the checkmark by id',
+		);
+	});
+
+	test('getItemIndex is stable across fold/unfold (F3)', async () => {
+		const data: NameItem[] = [
+				{ id: 1, name: 'a', grp: 'x' },
+				{ id: 2, name: 'b', grp: 'x' },
+				{ id: 3, name: 'c', grp: 'y' },
+			],
+			omnitable = await mount(groupedFixture, data),
+			groupedList = omnitable.shadowRoot!.querySelector<GroupedListEl>(
+				'cosmoz-grouped-list',
+			)!,
+			indices = () => data.map((item) => getItemIndex(item)),
+			before = indices();
+
+		assert.deepEqual(before, [0, 1, 2]);
+
+		groupedList.toggleFold(omnitable.sortedFilteredGroupedItems[0], true);
+		await nextFrame();
+		assert.deepEqual(
+			indices(),
+			before,
+			'folded-away items keep their index — stale, not absent',
+		);
+
+		groupedList.toggleFold(omnitable.sortedFilteredGroupedItems[0], false);
+		await nextFrame();
+		assert.deepEqual(indices(), before, 'unfolding restores nothing to fix');
+	});
+
+	test('the change is a copy that keeps the item prototype (F4)', () => {
+		class Person {
+			first: string;
+			last: string;
+			constructor(first: string, last: string) {
+				this.first = first;
+				this.last = last;
+			}
+			get fullName(): string {
+				return `${this.first} ${this.last}`;
+			}
+		}
+		const host = document.createElement('div'),
+			item = new Person('Ada', 'Lovelace'),
+			newItem = onItemChange(host, { valuePath: 'first' }, item, 'EDITED');
+
+		assert.instanceOf(newItem, Person, 'class items stay class instances');
+		assert.equal(
+			newItem.fullName,
+			'EDITED Lovelace',
+			'prototype getters keep working',
+		);
+		assert.equal(item.first, 'Ada', 'the source instance is untouched');
+		assert.equal(item.fullName, 'Ada Lovelace');
+	});
+
+	test('a write that cannot land returns the same item (F4)', () => {
+		const host = document.createElement('div'),
+			item: NameItem = { id: 7, name: 'Alice' },
+			changes = captureChanges(host);
+
+		// Polymer's `set` cannot reach `address.street` without an `address`
+		const newItem = onItemChange(
+			host,
+			{ valuePath: 'address.street' },
+			item,
+			'Broad',
+		);
+
+		assert.strictEqual(
+			newItem,
+			item,
+			'no copy for a value that stays identical',
+		);
+		assert.deepEqual(item, { id: 7, name: 'Alice' }, 'no container invented');
+		assert.equal(
+			changes.length,
+			0,
+			'no event, so no rebind for a phantom edit',
+		);
 	});
 });
