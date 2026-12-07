@@ -4,7 +4,8 @@ const itemIndexes = new WeakMap<Item, number>();
 
 /**
  * The item's position in the visible data. Kept in a side table, never written
- * on the item; read at call time.
+ * on the item; read at call time. Items dropped from the visible data (filtered
+ * out, folded away) keep their last index — the answer is stale, never absent.
  */
 const getItemIndex = (item: Item): number | undefined => itemIndexes.get(item),
 	setItemIndex = (item: Item, index: number): void => {

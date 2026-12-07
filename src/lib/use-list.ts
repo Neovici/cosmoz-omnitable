@@ -175,8 +175,8 @@ export const useList = ({
 		// keep last among the hooks, in this order
 		renderItem: useMemo(
 			() =>
-				(item: IndexedItem, _flatIndex: number, params: GroupedListRowParams) =>
-					renderItem(item, getItemIndex(item)!, {
+				(item: IndexedItem, flatIndex: number, params: GroupedListRowParams) =>
+					renderItem(item, getItemIndex(item) ?? flatIndex, {
 						...params,
 						columns,
 						collapsedColumns,
@@ -209,10 +209,10 @@ export const useList = ({
 			() =>
 				(
 					group: IndexedGroup,
-					_flatIndex: number,
+					flatIndex: number,
 					params: GroupedListGroupParams,
 				) =>
-					renderGroup(group, getItemIndex(group)!, {
+					renderGroup(group, getItemIndex(group) ?? flatIndex, {
 						...params,
 						columns,
 						onCheckboxChange,
