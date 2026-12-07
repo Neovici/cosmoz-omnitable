@@ -969,6 +969,12 @@ class RecycleRowsDirective extends AsyncDirective {
 		row.index = index;
 		row.renderFn = this.renderRow;
 		row.renderCtx = renderCtx;
+		// H3: re-arm the measurement. ResizeObserver reports size CHANGES
+		// only, so a recycled row whose size is unchanged would never measure
+		// its new index (3/15 indexes ever measured without this, 32 px
+		// permanent overlap). The re-armed initial observation always delivers.
+		this.ro?.unobserve(row);
+		this.ro?.observe(row);
 	}
 
 	private place(slot: number): void {
