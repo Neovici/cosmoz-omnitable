@@ -7,6 +7,8 @@ import {
 
 import '../src/cosmoz-omnitable-columns.ts';
 import '../src/cosmoz-omnitable.js';
+import { renderGroup as defaultRenderGroup } from '../src/lib/render-group';
+import type { HostRenderGroup } from '../src/lib/types';
 
 /**
  * The grouped table x column-set change case the suite was missing: the
@@ -25,6 +27,7 @@ interface RowItem {
 
 interface OmnitableEl extends HTMLElement {
 	shadowRoot: ShadowRoot;
+	renderGroup?: HostRenderGroup;
 }
 
 interface ColumnsCarrierEl extends HTMLElement {
@@ -43,6 +46,20 @@ const makeItems = (count: number): RowItem[] =>
 const frames = async (n = 3): Promise<void> => {
 	for (let i = 0; i < n; i += 1) {
 		await nextFrame();
+	}
+};
+
+const hide = (omnitable: OmnitableEl, hidden: string[]): void => {
+	for (const name of NAMES) {
+		const column = omnitable.querySelector<HTMLElement>(
+			`cosmoz-omnitable-column[name="${name}"]`,
+		)!;
+		column.hidden = hidden.includes(name);
+		// the column mixin emits this on any property change; fired
+		// explicitly so the toggle survives accessor quirks
+		column.dispatchEvent(
+			new CustomEvent('cosmoz-column-prop-changed', { bubbles: true }),
+		);
 	}
 };
 
@@ -95,19 +112,6 @@ suite('group fold x column-set changes', () => {
 				groupedList.querySelector<ColumnsCarrierEl>(
 					'cosmoz-omnitable-item-expand',
 				)?.columns ?? [],
-			hide = (hidden: string[]) => {
-				for (const name of NAMES) {
-					const column = omnitable.querySelector<HTMLElement>(
-						`cosmoz-omnitable-column[name="${name}"]`,
-					)!;
-					column.hidden = hidden.includes(name);
-					// the column mixin emits this on any property change; fired
-					// explicitly so the toggle survives accessor quirks
-					column.dispatchEvent(
-						new CustomEvent('cosmoz-column-prop-changed', { bubbles: true }),
-					);
-				}
-			},
 			assertUp = (el: HTMLElement, label: string): void => {
 				assert.isAbove(el.offsetHeight, 0, `${label} (offsetHeight > 0)`);
 				assert.notEqual(
@@ -149,7 +153,7 @@ suite('group fold x column-set changes', () => {
 		);
 
 		// — hide a column with nothing collapsed
-		hide(['c2']);
+		hide(omnitable, ['c2']);
 		await waitUntil(() => itemRowSet().length === setSize - 1, undefined, {
 			timeout: 5000,
 		});
@@ -174,7 +178,7 @@ suite('group fold x column-set changes', () => {
 		}
 
 		// — re-show the column
-		hide([]);
+		hide(omnitable, []);
 		await waitUntil(() => itemRowSet().length === setSize, undefined, {
 			timeout: 5000,
 		});
@@ -205,5 +209,87 @@ suite('group fold x column-set changes', () => {
 			);
 			assertUp(toggle, 'and is visible');
 		}
+	}).timeout(30000);
+
+	test('a column-set change re-renders no group row', async () => {
+		// The prompt fallback used to bump `.rev` on group rows too — 6 group
+		// re-renders per hide gesture measured — for sets their renderer never
+		// reads. The count rides a custom `renderGroup` around the default one:
+		// under the default identity alone the exclusion is unobservable.
+		let groupRenders = 0;
+		const renderGroup: HostRenderGroup = (item, index, params) => {
+				groupRenders += 1;
+				return defaultRenderGroup(item, index, params);
+			},
+			omnitable: OmnitableEl = await setupOmnitableFixture(
+				html`
+					<cosmoz-omnitable
+						style="width: 900px; height: 1400px"
+						group-on="grp"
+						.renderGroup=${renderGroup}
+					>
+						<cosmoz-omnitable-column
+							name="grp"
+							value-path="grp"
+							title="Group"
+						></cosmoz-omnitable-column>
+						${NAMES.map(
+							(name) =>
+								html`<cosmoz-omnitable-column
+									name=${name}
+									value-path=${name}
+									title=${name}
+									width="160"
+									min-width="80"
+									flex="0"
+								></cosmoz-omnitable-column>`,
+						)}
+					</cosmoz-omnitable>
+				`,
+				makeItems(24),
+			),
+			groupedList = omnitable.shadowRoot.querySelector<HTMLElement>(
+				'cosmoz-grouped-list',
+			)!,
+			groupRows = () =>
+				Array.from(groupedList.querySelectorAll<HTMLElement>('div.groupRow')),
+			itemRowSet = () =>
+				groupedList.querySelector<ColumnsCarrierEl>('cosmoz-omnitable-item-row')
+					?.columns ?? [];
+
+		await waitUntil(() => groupRows().length >= 3, undefined, {
+			timeout: 5000,
+		});
+		await frames(5);
+		assert.isAtLeast(
+			groupRenders,
+			3,
+			'precondition: the counter is live — every group row rendered at mount',
+		);
+
+		groupRenders = 0;
+		const setSize = itemRowSet().length;
+		hide(omnitable, ['c2']);
+		await waitUntil(() => itemRowSet().length === setSize - 1, undefined, {
+			timeout: 5000,
+		});
+		await frames(5);
+		assert.equal(
+			groupRenders,
+			0,
+			'−1 column: 0 group re-renders (the fallback measured 3–6)',
+		);
+
+		hide(omnitable, []);
+		await waitUntil(() => itemRowSet().length === setSize, undefined, {
+			timeout: 5000,
+		});
+		await frames(5);
+		assert.equal(groupRenders, 0, '+1 column: still 0 group re-renders');
+		assert.lengthOf(
+			groupRows(),
+			3,
+			'the group rows survive the set changes as the same elements',
+		);
 	}).timeout(30000);
 });
