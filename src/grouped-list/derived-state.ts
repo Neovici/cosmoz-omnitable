@@ -50,10 +50,14 @@ const isItemKey = (value: unknown): value is ItemKey =>
 
 /**
  * Default identity: `item.id` when present, the item ref otherwise (no `id` ⇒
- * per-reference persistence, the pre-keying behavior). Coherence rule:
- * `itemKey(a) === itemKey(b) ⇔ compareItemsFn(a, b)`; `compareItemsFn` stays
- * for item↔item matching only, never for state lookups (comparator scans
- * measured >50× slower than Set lookups).
+ * per-reference persistence, the pre-keying behavior). The coherence rule
+ * `itemKey(a) === itemKey(b) ⇔ compareItemsFn(a, b)` is required only of
+ * custom extractor/comparator pairs; the default pair carries the reserved
+ * duplicate-id case: two refs sharing an `id` get equal keys but `byReference`
+ * compares them unequal, so duplicates share one state entry (same identity =
+ * shared state — selection still matches per ref). `compareItemsFn` stays for
+ * item↔item matching only, never for state lookups (comparator scans measured
+ * >50× slower than Set lookups).
  */
 export const itemKey: ItemKeyFn = (item) => {
 	if ('id' in item && isItemKey(item.id)) {
@@ -112,7 +116,9 @@ export class DerivedStateStore {
 
 	/**
 	 * Rebuilds the `liveKeys` gate from the current data (A9.3), group
-	 * children included. No-op for the same items identity.
+	 * children included. No-op for the same items identity. The gate only
+	 * abandons commits for absent keys — entries whose keys leave the data
+	 * stay in memory (bounded by interactions), unlike selection pruning.
 	 */
 	setItems(items: readonly (Item | GroupItem<Item>)[] | undefined): void {
 		if (items === this.items) {

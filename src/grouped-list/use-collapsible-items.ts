@@ -10,9 +10,16 @@ export const useCollapsibleItems = (
 		[stateChange, setStateChange] = useState<StateChange | undefined>();
 
 	// The liveKeys gate must see the current data before any commit (A9.3).
+	// Contract: the gate refresh is render-bound — a toggle in the same tick as
+	// a data change can be abandoned against the stale gate; wire `setItems` at
+	// data-change time in PR 5.
 	store.setItems(items);
 
 	const toggleFold = useCallback(
+			/**
+			 * Returns the commit diff, or `undefined` for an abandoned commit
+			 * (dead key or non-group item) or a no-op (state already matches).
+			 */
 			(item: Item, folded?: boolean): StateChange | undefined => {
 				if (!isGroup(item)) {
 					return undefined;
@@ -26,6 +33,10 @@ export const useCollapsibleItems = (
 			[],
 		),
 		toggleCollapse = useCallback(
+			/**
+			 * Returns the commit diff, or `undefined` for an abandoned commit
+			 * (dead key or group item) or a no-op (state already matches).
+			 */
 			(item: Item, collapsed?: boolean): StateChange | undefined => {
 				if (isGroup(item)) {
 					return undefined;
