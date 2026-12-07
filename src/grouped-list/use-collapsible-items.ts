@@ -8,16 +8,15 @@ import {
 import { isGroup, type GroupItem } from './utils';
 
 export const useCollapsibleItems = (
-	items: readonly (Item | GroupItem<Item>)[] | undefined,
+	getItems: () => readonly (Item | GroupItem<Item>)[] | undefined,
 ) => {
 	const [store] = useState(() => new DerivedStateStore()),
 		[stateChange, setStateChange] = useState<StateChange | undefined>();
 
 	// The liveKeys gate must see the current data before any commit (A9.3).
-	// Contract: the gate refresh is render-bound — a toggle in the same tick as
-	// a data change can be abandoned against the stale gate; wire `setItems` at
-	// data-change time in PR 5.
-	store.setItems(items);
+	// Refreshed at render and again at call time: a toggle in the same tick as
+	// a data change reads the new data, not the last-rendered gate.
+	store.setItems(getItems());
 
 	const toggleFold = useCallback(
 			/**
@@ -28,6 +27,7 @@ export const useCollapsibleItems = (
 				if (!isGroup(item)) {
 					return undefined;
 				}
+				store.setItems(getItems());
 				const change = store.toggle(store.keyOf(item), 'folded', folded);
 				if (change !== undefined) {
 					setStateChange(change);
@@ -45,6 +45,7 @@ export const useCollapsibleItems = (
 				if (isGroup(item)) {
 					return undefined;
 				}
+				store.setItems(getItems());
 				const change = store.toggle(
 					store.keyOf(item),
 					'expanded',

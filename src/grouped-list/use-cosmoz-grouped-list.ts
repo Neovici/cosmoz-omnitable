@@ -1,11 +1,9 @@
-import { virtualize } from '@lit-labs/virtualizer/virtualize.js';
 import { useImperativeApi } from '@neovici/cosmoz-utils/hooks/use-imperative-api';
 import { useCallback, useLayoutEffect, useMemo } from '@pionjs/pion';
-import { html } from 'lit-html';
 import type { DirectiveResult } from 'lit/directive.js';
 import type { Item } from '../lib/types';
-import './cosmoz-grouped-list-row';
 import type { ItemKeyFn, StateChange } from './derived-state';
+import { recycleRows } from './recycle-rows';
 import { useCollapsibleItems } from './use-collapsible-items';
 import { useSelectedItems } from './use-selected-items';
 import {
@@ -86,7 +84,8 @@ const useCosmozGroupedList = (host: UseCosmozGroupedListHost) => {
 			isFolded,
 			keyOf,
 			stateChange,
-		} = useCollapsibleItems(data),
+			// A live read: the gate refreshes from `host.data`, not a snapshot.
+		} = useCollapsibleItems(() => host.data),
 		// TODO: state changes trigger recalculation, which is slow (200ms with 10k items)
 		// it only makes sense to do it when a group is folded
 		// suggested fix: separate signal for item collapse and group fold
@@ -219,14 +218,9 @@ const renderCosmozGroupedList = ({
 	renderRow: (item: Item | GroupItem<Item>, index: number) => unknown;
 	flatData: (Item | GroupItem<Item>)[] | undefined;
 }): DirectiveResult => {
-	return virtualize({
+	return recycleRows({
 		items: flatData,
-		renderItem: (item: Item, index: number) =>
-			html`<cosmoz-grouped-list-row
-				.item=${item}
-				.index=${index}
-				.renderFn=${renderRow}
-			></cosmoz-grouped-list-row>`,
+		renderRow,
 	});
 };
 
