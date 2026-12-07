@@ -18,7 +18,14 @@ const GroupedListRow = (host: GroupedListRowHost) => {
 	return renderFn(item, index);
 };
 
-customElements.define(
-	'cosmoz-grouped-list-row',
-	component(GroupedListRow, { useShadowDOM: false }),
-);
+// Defining this callback is what makes parent.moveBefore() free of
+// disconnected+connected churn; without it the move falls back to both.
+class CosmozGroupedListRow extends component(GroupedListRow, {
+	useShadowDOM: false,
+}) {
+	// Presence is the contract; the move has no state to re-arm.
+	// eslint-disable-next-line no-empty-function
+	connectedMoveCallback() {}
+}
+
+customElements.define('cosmoz-grouped-list-row', CosmozGroupedListRow);

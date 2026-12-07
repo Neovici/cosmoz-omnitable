@@ -75,8 +75,10 @@ const membersChange = (
 
 /**
  * Key diff of a write no commit handler owns (A9.2): the `selectedItems`
- * setter and the pruning pass. `All` on either side stays an O(1) flip;
- * identity churn without semantic change produces no change.
+ * setter and the pruning pass. `All` on either side stays an O(1) flip.
+ * Membership moves are counted per ref (rows read `selected` per ref), keyed
+ * for targeting: an equal-key ref swap is a change even when the key sets
+ * agree, or refreshed rows keep rendering the dead ref's state.
  */
 const selectionChangeOf = (
 	prev: TSelection<Item>,
@@ -89,18 +91,20 @@ const selectionChangeOf = (
 	if (prev === All || next === All) {
 		return flipAllChange('selected');
 	}
-	const before = new Set<ItemKey>(prev.map(keyOf)),
-		after = new Set<ItemKey>(next.map(keyOf)),
-		added = [...after].filter((key) => !before.has(key)),
-		removed = [...before].filter((key) => !after.has(key));
+	const before = new Set<Item | GroupItem<Item>>(prev),
+		after = new Set<Item | GroupItem<Item>>(next),
+		added = next.filter((item) => !before.has(item)),
+		removed = prev.filter((item) => !after.has(item));
 	if (added.length === 0 && removed.length === 0) {
 		return undefined;
 	}
+	const addedKeys = added.map(keyOf),
+		removedKeys = removed.map(keyOf);
 	return {
 		flag: 'selected',
-		added,
-		removed,
-		all: new Set<ItemKey>([...added, ...removed]),
+		added: addedKeys,
+		removed: removedKeys,
+		all: new Set<ItemKey>([...addedKeys, ...removedKeys]),
 	};
 };
 
