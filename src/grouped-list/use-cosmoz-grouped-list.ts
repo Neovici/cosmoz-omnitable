@@ -149,7 +149,15 @@ const useCosmozGroupedList = (host: UseCosmozGroupedListHost) => {
 			deselectAll,
 			toggleSelect,
 			toggleSelectTo,
-		} = useSelectedItems({ compareItemsFn, data, flatData, keyOf });
+		} = useSelectedItems({
+			compareItemsFn,
+			data,
+			flatData,
+			keyOf,
+			// A live read: the key→ref gate resolves against `host.data` at
+			// commit time, not a render snapshot (A5.2/A9.3).
+			dataOf: () => host.data,
+		});
 
 	// Selection diffs also cover external `selectedItems` writes; each diff
 	// bumps its rows once, after the commit that carried it.

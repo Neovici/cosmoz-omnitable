@@ -20,6 +20,7 @@ import {
 	MIN_ROW_HEIGHT,
 	VisibilityChangedEvent,
 	type Flat,
+	type PoolMetrics,
 	type PoolRow,
 	type RecycleRowsParams,
 	type RenderRowFn,
@@ -29,7 +30,64 @@ import { Fenwick, HeightCache, reanchorDelta } from './row-metrics';
 
 import './cosmoz-grouped-list-row';
 
-export type { RecycleRowsParams } from './recycle-rows-model';
+export type { PoolMetrics, RecycleRowsParams } from './recycle-rows-model';
+
+/**
+ * A collected measurement, carrying the `(item, index)` link it was delivered
+ * for — the flush only applies it while the slot still holds that link (H4).
+ */
+interface PendingMeasure {
+	slot: number;
+	item: Flat;
+	index: number;
+	height: number;
+}
+
+/** The mutable counters behind the frozen `PoolMetrics` view. */
+interface MeasureTally {
+	collected: number;
+	applied: number;
+	staleMeasuresDropped: number;
+	measured: Set<number>;
+}
+
+/**
+ * The view handed to consumers: frozen, live counters, and a cloned
+ * `measuredIndexes` per read — a consumer can watch the pipeline but never
+ * corrupt it.
+ */
+const metricsView = (tally: MeasureTally): PoolMetrics =>
+	Object.freeze({
+		get collected(): number {
+			return tally.collected;
+		},
+		get applied(): number {
+			return tally.applied;
+		},
+		get staleMeasuresDropped(): number {
+			return tally.staleMeasuresDropped;
+		},
+		get measuredIndexes(): ReadonlySet<number> {
+			return new Set(tally.measured);
+		},
+	});
+
+/** Host carrying the published `PoolMetrics` (the test/debug surface). */
+interface MetricsHost extends HTMLElement {
+	recycleRowsMetrics?: PoolMetrics;
+}
+
+/**
+ * A per-kind average must move this many px before unmeasured rows are
+ * re-priced; sub-pixel drift is invisible and not worth an O(items) refit.
+ */
+const REFIT_MIN_DELTA = 0.5;
+
+/**
+ * Microtasks to drain before the H5 forced measurement: pion commits each
+ * render through its own read→write→write chain (~3 hops per nested render).
+ */
+const SYNC_MEASURE_MICROTASKS = 6;
 
 /**
  * The H2 anchor: the `HeightCache` identity of the row under the window
@@ -102,6 +160,21 @@ class RecycleRowsDirective extends AsyncDirective {
 	/** The row holding `document.activeElement` (R2.c); -1 when none. */
 	private pinnedSlot = -1;
 
+	private measureMode: 'ro' | 'sync' = 'ro';
+	private ro: ResizeObserver | undefined;
+	private pendingMeasures: PendingMeasure[] = [];
+	private syncMeasureQueued = false;
+	/** Set when a per-kind average moves enough to re-price unmeasured rows. */
+	private estimatesMoved = false;
+	/** The mutable counters behind the frozen public view. */
+	private readonly tally: MeasureTally = {
+		collected: 0,
+		applied: 0,
+		staleMeasuresDropped: 0,
+		measured: new Set<number>(),
+	};
+	private readonly poolMetrics: PoolMetrics = metricsView(this.tally);
+
 	constructor(partInfo: PartInfo) {
 		super(partInfo);
 		if (partInfo.type !== PartType.CHILD) {
@@ -127,10 +200,16 @@ class RecycleRowsDirective extends AsyncDirective {
 			this.install(part);
 		}
 		this.renderRow = params.renderRow;
+		this.measureMode = params.measure ?? 'ro';
 		// R2.e: at least one row of runway on both sides — without the top one
 		// Shift+Tab escapes at the first visible row (measured).
 		this.overscan = Math.max(1, params.overscan ?? 5);
-		this.estimatedRowHeight = params.estimatedRowHeight ?? 48;
+		const estimatedRowHeight = params.estimatedRowHeight ?? 48;
+		if (estimatedRowHeight !== this.estimatedRowHeight) {
+			// A new default re-prices every unmeasured row.
+			this.estimatesMoved = true;
+		}
+		this.estimatedRowHeight = estimatedRowHeight;
 
 		const items = params.items ?? [];
 		if (items !== this.items) {
@@ -149,7 +228,10 @@ class RecycleRowsDirective extends AsyncDirective {
 			return noChange;
 		}
 		this.resizePool();
-		this.sync(true);
+		this.sync();
+		if (this.measureMode === 'sync') {
+			this.queueSyncMeasure();
+		}
 		this.scheduleFrame();
 		return noChange;
 	}
@@ -181,6 +263,10 @@ class RecycleRowsDirective extends AsyncDirective {
 			},
 		});
 		this.metrics = new Fenwick([]);
+		if (this.host instanceof HTMLElement) {
+			const metricsHost: MetricsHost = this.host;
+			metricsHost.recycleRowsMetrics = this.poolMetrics;
+		}
 	}
 
 	private findScroller(): void {
@@ -230,12 +316,19 @@ class RecycleRowsDirective extends AsyncDirective {
 		});
 		window.addEventListener('resize', this.onResize);
 		this.host?.addEventListener('focusout', this.onFocusOut);
+		this.ro = new ResizeObserver(this.onResizeEntries);
+		for (const row of this.rows) {
+			this.ro.observe(row);
+		}
 	}
 
 	private teardownListeners(): void {
 		(this.scroller ?? window).removeEventListener('scroll', this.onScroll);
 		window.removeEventListener('resize', this.onResize);
 		this.host?.removeEventListener('focusout', this.onFocusOut);
+		this.ro?.disconnect();
+		this.ro = undefined;
+		this.pendingMeasures = [];
 	}
 
 	private readonly onScroll = (): void => {
@@ -260,14 +353,14 @@ class RecycleRowsDirective extends AsyncDirective {
 			) {
 				return;
 			}
-			this.sync(true);
+			this.sync();
 		});
 	};
 
 	/**
-	 * One pass per frame: measure first (the previous rebinds have committed by
-	 * now), then place. Scrolling itself only rebinds — rows live in content
-	 * coordinates and scroll for free.
+	 * One pass per frame: the collected measurements flush first (every write
+	 * of the measurement pipeline lands here, A2), then place. Scrolling itself
+	 * only rebinds — rows live in content coordinates and scroll for free.
 	 */
 	private scheduleFrame(): void {
 		if (this.frameHandle !== 0) {
@@ -278,12 +371,24 @@ class RecycleRowsDirective extends AsyncDirective {
 			if (!this.ensureReady()) {
 				return;
 			}
+			// H2 first-calibration exemption, latched BEFORE the pass: while the
+			// row under the threshold has never been measured the geometry is
+			// provisional and an external scroll stays pixel-true — a row
+			// measured in this very flush does not lift the exemption.
+			const before = this.anchorAt(),
+				anchorMeasured = before !== undefined && this.counted.has(before.key);
+			this.flushMeasures();
+			// Captured AFTER the flush: N6 self-compensation already held the
+			// on-screen rows, and an anchor kept over its deltas moved the
+			// scroll 2× (800 px for a 400 px change, −400 px of anchor drift).
+			// What is left to hold here is the estimate re-pricing.
 			const anchor = this.anchorAt();
-			this.measureActive();
 			this.refitEstimates();
-			this.applyReanchor(anchor);
+			if (anchorMeasured) {
+				this.applyReanchor(anchor);
+			}
 			this.resizePool();
-			this.sync(true);
+			this.sync();
 		});
 	}
 
@@ -306,9 +411,11 @@ class RecycleRowsDirective extends AsyncDirective {
 
 	/**
 	 * H2: hold the anchor row's viewport position across a height-model
-	 * change. No anchor, no compensation: when the change re-prices the rows
-	 * under an external scroll (first calibration), pixels stay the source of
-	 * truth.
+	 * rebuild — the update path and the H5 sync pass. Measurement corrections
+	 * self-compensate per N6 in the flush; estimate re-pricing never moves the
+	 * scroll: when it re-prices the rows under an external scroll (first
+	 * calibration), pixels stay the source of truth. No anchor, no
+	 * compensation.
 	 */
 	private applyReanchor(anchor: Anchor | undefined): void {
 		if (anchor === undefined || !this.isBound(anchor)) {
@@ -351,23 +458,135 @@ class RecycleRowsDirective extends AsyncDirective {
 	}
 
 	/**
-	 * Post-commit measurement of the bound rows (H1/H5): cache on `itemKey`,
-	 * Fenwick per changed index. The full RO pipeline is PR 7.
+	 * A2/H4: collection only — a layout write inside the RO callback is the
+	 * "ResizeObserver loop…" generator (25–26 errors measured vs 0 here), so
+	 * each entry is recorded with the `(item, index)` link it was delivered
+	 * for and nothing is written until the rAF flush.
 	 */
+	private readonly onResizeEntries = (entries: ResizeObserverEntry[]): void => {
+		for (const entry of entries) {
+			const slot = this.rows.findIndex((row) => row === entry.target);
+			if (slot < 0) {
+				continue;
+			}
+			const binding = this.bindings[slot];
+			if (binding === undefined) {
+				continue;
+			}
+			const size = entry.borderBoxSize,
+				height = size.length > 0 ? size[0].blockSize : entry.contentRect.height;
+			if (height <= 0) {
+				continue;
+			}
+			this.pendingMeasures.push({
+				slot,
+				item: binding.item,
+				index: binding.index,
+				height,
+			});
+			this.tally.collected += 1;
+		}
+		this.scheduleFrame();
+	};
+
+	/**
+	 * H4: a measurement lands only while the slot still holds the link it was
+	 * delivered for — the measure↔rebind race would otherwise attribute one
+	 * row's height to another index. Drops are counted, never silent. Each
+	 * landed change self-compensates per N6 (Q3f `edge`): the content below
+	 * `changeStart` moves by `delta`, so when that region reaches under the
+	 * window threshold the rows on screen jump unless `scrollTop` follows.
+	 */
+	private flushMeasures(): void {
+		if (this.pendingMeasures.length === 0) {
+			return;
+		}
+		const pending = this.pendingMeasures;
+		this.pendingMeasures = [];
+		for (const measure of pending) {
+			const current = this.bindings[measure.slot];
+			if (
+				current === undefined ||
+				current.item !== measure.item ||
+				current.index !== measure.index ||
+				measure.index >= this.items.length
+			) {
+				this.tally.staleMeasuresDropped += 1;
+				continue;
+			}
+			const old = this.heights[measure.index],
+				delta = measure.height - old,
+				changeStart =
+					this.metrics.prefix(measure.index) + Math.min(old, measure.height);
+			this.applyMeasure(measure.item, measure.index, measure.height);
+			if (delta !== 0 && changeStart < this.scrollPos()) {
+				this.setScroll(this.scrollPos() + delta);
+			}
+		}
+	}
+
+	private applyMeasure(item: Flat, index: number, height: number): void {
+		this.cache.set(item, height);
+		this.countMeasurement(item, height);
+		this.heights[index] = height;
+		this.metrics.set(index, height);
+		this.tally.applied += 1;
+		this.tally.measured.add(index);
+	}
+
+	/**
+	 * H5 `measure="sync"`: the forced pass runs in the microtask drain right
+	 * after the commit — past pion's read→write→write chain, where the rows
+	 * have rendered their new bindings but nothing has painted (0 px transient
+	 * at a height change).
+	 */
+	private queueSyncMeasure(): void {
+		if (this.syncMeasureQueued) {
+			return;
+		}
+		this.syncMeasureQueued = true;
+		let hops = SYNC_MEASURE_MICROTASKS;
+		const drain = (): void => {
+			if (hops > 0) {
+				hops -= 1;
+				queueMicrotask(drain);
+				return;
+			}
+			this.syncMeasureQueued = false;
+			if (!this.ready || this.measureMode !== 'sync') {
+				return;
+			}
+			const anchor = this.anchorAt();
+			this.measureActive();
+			this.refitEstimates();
+			// H2: re-applied after the LAST model change — compensating only
+			// before the forced measure still leaves the anchor adrift (52 px).
+			this.applyReanchor(anchor);
+			this.sync();
+		};
+		queueMicrotask(drain);
+	}
+
+	/** Forced synchronous measurement of the bound rows (reads batched first). */
 	private measureActive(): void {
+		const measures: {
+			item: Flat;
+			index: number;
+			height: number;
+		}[] = [];
 		for (let slot = 0; slot < this.rows.length; slot += 1) {
 			const binding = this.bindings[slot];
 			if (binding === undefined) {
 				continue;
 			}
 			const height = this.rows[slot].offsetHeight;
-			if (height <= 0 || height === this.heights[binding.index]) {
+			if (height <= 0) {
 				continue;
 			}
-			this.cache.set(binding.item, height);
-			this.countMeasurement(binding.item, height);
-			this.heights[binding.index] = height;
-			this.metrics.set(binding.index, height);
+			measures.push({ item: binding.item, index: binding.index, height });
+		}
+		for (const measure of measures) {
+			this.applyMeasure(measure.item, measure.index, measure.height);
 		}
 	}
 
@@ -375,7 +594,8 @@ class RecycleRowsDirective extends AsyncDirective {
 		const key = cacheKey(item),
 			kind = kindOf(item),
 			seen = this.counted.get(key),
-			stat = this.averages.get(kind) ?? { sum: 0, count: 0 };
+			stat = this.averages.get(kind) ?? { sum: 0, count: 0 },
+			before = stat.count > 0 ? stat.sum / stat.count : this.estimatedRowHeight;
 		if (seen === undefined) {
 			stat.sum += height;
 			stat.count += 1;
@@ -384,18 +604,23 @@ class RecycleRowsDirective extends AsyncDirective {
 		}
 		this.counted.set(key, { kind, height });
 		this.averages.set(kind, stat);
+		if (Math.abs(stat.sum / stat.count - before) >= REFIT_MIN_DELTA) {
+			this.estimatesMoved = true;
+		}
 	}
 
 	/**
 	 * A moved per-kind average re-prices every unmeasured row (H2 re-anchors).
+	 * Amortized off the per-frame path: the frame only checks a flag, the
+	 * O(items) rebuild runs when an average actually moved (review #1273
+	 * problem 6).
 	 */
 	private refitEstimates(): void {
-		for (let i = 0; i < this.items.length; i += 1) {
-			if (this.cache.get(this.items[i]) !== this.heights[i]) {
-				this.rebuildModel();
-				return;
-			}
+		if (!this.estimatesMoved) {
+			return;
 		}
+		this.estimatesMoved = false;
+		this.rebuildModel();
 	}
 
 	private pruneCounts(items: readonly Flat[]): void {
@@ -447,6 +672,7 @@ class RecycleRowsDirective extends AsyncDirective {
 			this.rows.push(row);
 			this.bindings.push(undefined);
 			this.placed.push(Number.NaN);
+			this.ro?.observe(row);
 		}
 		while (this.rows.length > target) {
 			this.dropRow();
@@ -466,6 +692,7 @@ class RecycleRowsDirective extends AsyncDirective {
 		if (slot < 0) {
 			return;
 		}
+		this.ro?.unobserve(this.rows[slot]);
 		this.rows[slot].remove();
 		this.rows.splice(slot, 1);
 		this.bindings.splice(slot, 1);
@@ -511,15 +738,15 @@ class RecycleRowsDirective extends AsyncDirective {
 	}
 
 	/**
-	 * Binds the sliding window and, on a `full` pass (data change), re-validates
-	 * the parked pairings. The window is geometric (R2.e): the visible rows plus
-	 * `overscan` rows above and below — never an estimate-times-viewport count,
-	 * which would park rows the user can see as soon as `estimatedRowHeight`
-	 * drifts. Slot assignment stays ring (`slot i -> pool[i % rows]`), so a
-	 * slot keeps its cached pairing across scrolls (Q1e); the only deviations
-	 * live around the focus-pinned row (R2.c).
+	 * Binds the sliding window and re-validates the parked pairings. The
+	 * window is geometric (R2.e): the visible rows plus `overscan` rows above
+	 * and below — never an estimate-times-viewport count, which would park rows
+	 * the user can see as soon as `estimatedRowHeight` drifts. Slot assignment
+	 * stays ring (`slot i -> pool[i % rows]`), so a slot keeps its cached
+	 * pairing across scrolls (Q1e); the only deviations live around the
+	 * focus-pinned row (R2.c).
 	 */
-	private sync(full: boolean): void {
+	private sync(): void {
 		const { items, rows, bindings } = this,
 			count = items.length,
 			pool = rows.length;
@@ -576,25 +803,23 @@ class RecycleRowsDirective extends AsyncDirective {
 		if (pinned >= 0) {
 			claimed.add(pinned);
 		}
-		if (full) {
-			const natural = new Map<number, number>();
-			for (let i = windowEnd; i < spanEnd; i += 1) {
-				natural.set(i % pool, i);
+		const natural = new Map<number, number>();
+		for (let i = windowEnd; i < spanEnd; i += 1) {
+			natural.set(i % pool, i);
+		}
+		for (let slot = 0; slot < pool; slot += 1) {
+			if (claimed.has(slot)) {
+				continue;
 			}
-			for (let slot = 0; slot < pool; slot += 1) {
-				if (claimed.has(slot)) {
-					continue;
-				}
-				const binding = bindings[slot];
-				if (binding !== undefined && this.isLive(binding)) {
-					// Parked pairing survives; re-applied so renderFn/ctx churn
-					// still reaches the row.
-					this.bindSlot(slot, binding.item, binding.index);
-					continue;
-				}
-				const at = natural.get(slot);
-				this.bindSlot(slot, at === undefined ? undefined : items[at], at ?? -1);
+			const binding = bindings[slot];
+			if (binding !== undefined && this.isLive(binding)) {
+				// Parked pairing survives; re-applied so renderFn/ctx churn
+				// still reaches the row.
+				this.bindSlot(slot, binding.item, binding.index);
+				continue;
 			}
+			const at = natural.get(slot);
+			this.bindSlot(slot, at === undefined ? undefined : items[at], at ?? -1);
 		}
 		for (let slot = 0; slot < pool; slot += 1) {
 			this.applyPark(slot, first, windowEnd);
@@ -748,6 +973,9 @@ class RecycleRowsDirective extends AsyncDirective {
 		if (row.style.visibility !== visibility) {
 			row.style.visibility = visibility;
 		}
+		// `aria-hidden` rides on EVERY parked row — defense-in-depth for older
+		// ATs on top of `inert` + `visibility` (Q2f), never by itself. Not
+		// optional here; the spec prose saying "optional" is the stale side.
 		if (row.hasAttribute('aria-hidden') !== parked) {
 			row.toggleAttribute('aria-hidden', parked);
 		}
@@ -858,6 +1086,12 @@ class RecycleRowsDirective extends AsyncDirective {
 		row.index = index;
 		row.renderFn = this.renderRow;
 		row.renderCtx = renderCtx;
+		// H3: re-arm the measurement. ResizeObserver reports size CHANGES
+		// only, so a recycled row whose size is unchanged would never measure
+		// its new index (3/15 indexes ever measured without this, 32 px
+		// permanent overlap). The re-armed initial observation always delivers.
+		this.ro?.unobserve(row);
+		this.ro?.observe(row);
 	}
 
 	private place(slot: number): void {

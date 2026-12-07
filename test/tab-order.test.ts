@@ -349,18 +349,20 @@ const poolRoute = async (
 	};
 };
 
-const rowSequence = (stops: readonly Stop[]): number[] => {
-	const seen: number[] = [];
+/**
+ * The stop walk keyed on row uids (`i12` → 12). Non-row exits (`after`) stay
+ * in the sequence as themselves — dropping them let an exit pass the +1 chain
+ * unnoticed (review #1275 n1).
+ */
+const rowSequence = (stops: readonly Stop[]): (number | string)[] => {
+	const seen: (number | string)[] = [];
 	for (const stop of stops) {
 		if (stop.uid === null) {
 			continue;
 		}
-		const n = Number(stop.uid.slice(1));
-		if (Number.isNaN(n)) {
-			continue;
-		}
-		if (seen[seen.length - 1] !== n) {
-			seen.push(n);
+		const uid = /^i\d+$/u.test(stop.uid) ? Number(stop.uid.slice(1)) : stop.uid;
+		if (seen[seen.length - 1] !== uid) {
+			seen.push(uid);
 		}
 	}
 	return seen;
@@ -423,9 +425,13 @@ suite('tab order and focus safety (T2)', () => {
 				rows = rowSequence(stops);
 
 			for (let i = 1; i < rows.length; i += 1) {
+				assert.isNumber(
+					rows[i],
+					`stop ${i} is a row stop (got ${String(rows[i])})`,
+				);
 				assert.equal(
 					rows[i],
-					rows[i - 1] + 1,
+					(rows[i - 1] as number) + 1,
 					`focus walks the visual order step +1 (got ${rows.join(',')})`,
 				);
 			}
@@ -438,7 +444,11 @@ suite('tab order and focus safety (T2)', () => {
 			}
 			for (const stop of stops) {
 				assert.isFalse(stop.parked, 'a parked row never takes focus');
-				assert.isNotNull(stop.uid, 'focus never leaves the list mid-traversal');
+				assert.match(
+					stop.uid ?? '',
+					/^i\d+$/u,
+					'focus never leaves the list mid-traversal',
+				);
 			}
 		}).timeout(60000);
 
@@ -538,8 +548,11 @@ suite('tab order and focus safety (T2)', () => {
 						y: box.top + box.height / 2,
 					};
 					const guarded = at(center.x, center.y);
-					// Inverted threshold (the documented hazard): an inert-only
-					// park that leaves the row painted WOULD steal the click.
+					// Inverted threshold (the documented hazard): with BOTH
+					// park guards removed the row steals the click. Hit-testing
+					// cannot tell the halves apart — `inert` alone already cuts
+					// it (Q2e(5)); `visibility` is the paint half, guarded by
+					// the staleness-parking probes.
 					parked.removeAttribute('inert');
 					(parked as HTMLElement).style.visibility = 'visible';
 					const naive = at(center.x, center.y);
