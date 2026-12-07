@@ -340,12 +340,18 @@ class RecycleRowsDirective extends AsyncDirective {
 			if (!this.ensureReady()) {
 				return;
 			}
-			const anchor = this.anchorAt(),
-				// H2 first-calibration exemption: while the row under the
-				// threshold has never been measured the geometry is provisional
-				// and an external scroll stays pixel-true.
-				anchorMeasured = anchor !== undefined && this.counted.has(anchor.key);
+			// H2 first-calibration exemption, latched BEFORE the pass: while the
+			// row under the threshold has never been measured the geometry is
+			// provisional and an external scroll stays pixel-true — a row
+			// measured in this very flush does not lift the exemption.
+			const before = this.anchorAt(),
+				anchorMeasured = before !== undefined && this.counted.has(before.key);
 			this.flushMeasures();
+			// Captured AFTER the flush: N6 self-compensation already held the
+			// on-screen rows, and an anchor kept over its deltas moved the
+			// scroll 2× (800 px for a 400 px change, −400 px of anchor drift).
+			// What is left to hold here is the estimate re-pricing.
+			const anchor = this.anchorAt();
 			this.refitEstimates();
 			if (anchorMeasured) {
 				this.applyReanchor(anchor);

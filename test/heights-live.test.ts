@@ -273,21 +273,115 @@ suite('live row measurement (H3/H4/H5)', () => {
 		);
 
 		// The default transition trades the transient for no forced layout:
-		// estimates hold until the RO corrections land — ≤ 1 painted frame.
+		// estimates hold until the RO corrections land.
 		const ro = await poolRoute(makeItems(30, 40));
 		ro.draw(makeItems(30, 80, 'row'));
 		await drainMicrotasks();
 		assert.isAbove(
 			spacingError(ro, 80),
 			1,
-			'the default keeps the estimate transient (corrected pre-paint)',
+			'the default keeps the estimate transient (no forced layout)',
 		);
-		await settle(4);
+		// The "≤ 1 painted frame" claim, pinned tolerantly instead of prose:
+		// the frames until the spacing converges are COUNTED here and bounded
+		// with one frame of measurement-delivery slack.
+		let frames = 0;
+		while (spacingError(ro, 80) > 0.5 && frames < 5) {
+			await nextFrame();
+			frames += 1;
+		}
+		// eslint-disable-next-line no-console
+		console.log(
+			'[heights-live]',
+			JSON.stringify({ roCorrectionFrames: frames }),
+		);
+		assert.isAtMost(
+			frames,
+			2,
+			'the RO corrections converge within ~1 frame (tolerant: ≤ 2)',
+		);
 		assert.closeTo(
 			spacingError(ro, 80),
 			0,
 			0.5,
-			'and the RO corrections settle it within a frame',
+			'and the converged spacing is exact',
 		);
+	}).timeout(30000);
+
+	/**
+	 * The review's probe: one row ABOVE the window grows 40 → 440 px through
+	 * the real pipeline. 60 rows leave scroll room, so a double compensation
+	 * measures as 800 px (never clamped to one), and everything at or above
+	 * the anchor is measured first — the estimate refit then cannot move the
+	 * anchor's prefix and the height model changes by the one delta only.
+	 * `scrollTop` must follow it exactly once (N6) and the threshold row must
+	 * not drift: a second compensation on top of the flush's own moves the
+	 * scroll 2× and slides the anchor off by the delta.
+	 */
+	const aboveWindowGrowth = async (params: {
+		measure?: 'ro' | 'sync';
+	}): Promise<{ scrollDelta: number; anchorShiftTopPx: number }> => {
+		const route = await poolRoute(makeItems(60, 40), params),
+			rowAt = (index: number): RowEl =>
+				route.rows().find((row) => row.index === index)!,
+			metrics = route.metrics();
+		for (let index = 0; index <= 10; index += 1) {
+			assert.isTrue(
+				metrics.measuredIndexes.has(index),
+				`precondition: row ${index} measured — the refit cannot move the anchor`,
+			);
+		}
+		route.scroller.scrollTop = 400;
+		await settle(3);
+		const anchorRow = rowAt(10),
+			beforeScroll = route.scroller.scrollTop,
+			beforeTop = anchorRow.getBoundingClientRect().top;
+		// Row 7 — overhang above the visible window — grows by 400 px.
+		route.draw(
+			makeItems(60, 40).map((item) =>
+				item.id === 7 ? { ...item, h: 440 } : item,
+			),
+		);
+		await settle(5);
+		return {
+			scrollDelta: route.scroller.scrollTop - beforeScroll,
+			anchorShiftTopPx: rowAt(10).getBoundingClientRect().top - beforeTop,
+		};
+	};
+
+	test('a height change above the window moves scrollTop exactly one delta', async () => {
+		const { scrollDelta, anchorShiftTopPx } = await aboveWindowGrowth({
+			measure: 'ro',
+		});
+		// eslint-disable-next-line no-console
+		console.log(
+			'[anchor-stability]',
+			JSON.stringify({ measure: 'ro', scrollDelta, anchorShiftTopPx }),
+		);
+		assert.closeTo(
+			scrollDelta,
+			400,
+			0.5,
+			'scrollTop moves exactly the 400 px delta — one N6 compensation, never 2×',
+		);
+		assert.closeTo(
+			anchorShiftTopPx,
+			0,
+			0.5,
+			'anchorShiftTopPx === 0 — the threshold row holds its viewport position',
+		);
+	}).timeout(30000);
+
+	test('control: measure="sync" compensates the same change exactly once', async () => {
+		const { scrollDelta, anchorShiftTopPx } = await aboveWindowGrowth({
+			measure: 'sync',
+		});
+		// eslint-disable-next-line no-console
+		console.log(
+			'[anchor-stability]',
+			JSON.stringify({ measure: 'sync', scrollDelta, anchorShiftTopPx }),
+		);
+		assert.closeTo(scrollDelta, 400, 0.5, 'sync control: exactly one delta');
+		assert.closeTo(anchorShiftTopPx, 0, 0.5, 'sync control: 0 px anchor drift');
 	}).timeout(30000);
 });
