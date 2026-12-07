@@ -395,20 +395,30 @@ export const useSelectedItems = ({
 				const { flatData, compareItemsFn, lastSelection } = live;
 				if (!flatData) return;
 
+				// Key → ref at call (A5.2/A9.3), like `select`/`deselect`: the
+				// range endpoint resolves to the live item — `flatData.indexOf`
+				// on a dead ref collapses the span to a no-op — and a key that
+				// left the data abandons the range.
+				const target = liveRefOf(live, item);
+				if (target === undefined) {
+					return;
+				}
 				const last = lastSelection
 					? flatData.findIndex((i) => compareItemsFn(i, lastSelection))
 					: -1;
 				if (last < 0) {
-					return toggleSelect(item, selected);
+					return toggleSelect(target, selected);
 				}
-				const [from, to] = [last, flatData.indexOf(item)].sort((a, b) => a - b);
+				const [from, to] = [last, flatData.indexOf(target)].sort(
+					(a, b) => a - b,
+				);
 				flatData.slice(from, to + 1).forEach((entry, i, items) => {
 					if (i > 0 && i < items.length - 1 && isGroup(entry)) {
 						return;
 					}
 					toggleSelect(entry, selected);
 				});
-				live.lastSelection = item;
+				live.lastSelection = target;
 			},
 			[toggleSelect],
 		);
