@@ -7,13 +7,7 @@ import type { Item } from '../lib/types';
 import './cosmoz-grouped-list-row';
 import { useCollapsibleItems } from './use-collapsible-items';
 import { useSelectedItems } from './use-selected-items';
-import {
-	byReference,
-	GroupItem,
-	isExpanded,
-	isFolded,
-	prepareData,
-} from './utils';
+import { byReference, GroupItem, prepareData } from './utils';
 
 export interface RenderItemParams {
 	selected: boolean;
@@ -54,13 +48,15 @@ const useCosmozGroupedList = (host: UseCosmozGroupedListHost) => {
 		displayEmptyGroups,
 		compareItemsFn = byReference,
 	} = host;
-	const { toggleFold, toggleCollapse, state, signal } = useCollapsibleItems();
+	const { toggleFold, toggleCollapse, isExpanded, isFolded, stateChange } =
+		useCollapsibleItems(data);
 	// TODO: state changes trigger recalculation, which is slow (200ms with 10k items)
 	// it only makes sense to do it when a group is folded
 	// suggested fix: separate signal for item collapse and group fold
 	const flatData = useMemo(
-			() => prepareData(data, displayEmptyGroups, state),
-			[data, displayEmptyGroups, signal],
+			() => prepareData(data, displayEmptyGroups, isFolded),
+			// stateChange: new identity per committed state change — the recompute signal
+			[data, displayEmptyGroups, stateChange],
 		),
 		{
 			selectedItems,
@@ -80,7 +76,7 @@ const useCosmozGroupedList = (host: UseCosmozGroupedListHost) => {
 			Array.isArray((item as GroupItem<Item>).items)
 				? renderGroup(item as GroupItem<Item>, index, {
 						selected: isGroupSelected(item as GroupItem<Item>),
-						folded: isFolded(item as Item, state),
+						folded: isFolded(item),
 						toggleSelect: (selected?: boolean) =>
 							toggleSelect(
 								item,
@@ -90,7 +86,7 @@ const useCosmozGroupedList = (host: UseCosmozGroupedListHost) => {
 					})
 				: renderItem(item as Item, index, {
 						selected: isItemSelected(item as Item),
-						expanded: isExpanded(item as Item, state),
+						expanded: isExpanded(item),
 						toggleSelect: (selected?: boolean) =>
 							toggleSelect(
 								item,
@@ -98,7 +94,7 @@ const useCosmozGroupedList = (host: UseCosmozGroupedListHost) => {
 							),
 						toggleCollapse: () => toggleCollapse(item as Item),
 					}),
-		[renderItem, renderGroup, selectedItems, toggleSelect, signal],
+		[renderItem, renderGroup, selectedItems, toggleSelect, stateChange],
 	);
 
 	useLayoutEffect(() => {
