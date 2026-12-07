@@ -170,8 +170,16 @@ suite('derived state', () => {
 				// per-read scan over the entries (comparator/item scans measured
 				// >50x slower than Set lookups) and a bare key-Set build pass.
 				entries = items.map((item) => ({ id: item.id, expanded: false })),
-				linearLookup = (item: { id: number }): boolean =>
-					entries.find((entry) => entry.id === item.id)!.expanded,
+				// Hand-rolled scan, not `Array.find`: a callback-driven find is
+				// slow enough to flatter the store's budget (review #1271).
+				linearLookup = (item: { id: number }): boolean => {
+					for (let i = 0; i < entries.length; i += 1) {
+						if (entries[i].id === item.id) {
+							return entries[i].expanded;
+						}
+					}
+					return false;
+				},
 				bareKeySet = (): ReadonlySet<number> =>
 					new Set(items.slice().map((entry) => entry.id));
 

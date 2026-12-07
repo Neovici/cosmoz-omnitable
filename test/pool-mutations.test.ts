@@ -48,8 +48,10 @@ interface ChildListRecord {
  * Folds each node's childList event sequence per the measured convention:
  * R->A across two records or one record holding the node on both sides =
  * move (`movePairs` / `atomicMoves`, spec §3.1/R1.e), A->R = lifecycle,
- * trailing A/R = net insert/delete. `characterData`/`attributes` records are
- * the patch-only rebind profile and land in `patchRecords`.
+ * trailing A/R = net insert/delete. Row insertion/removal counts follow the
+ * same fold: a moved row is a relocation (R2.a DOM-order move), never an
+ * insertion. `characterData`/`attributes` records are the patch-only rebind
+ * profile (plus the R2.d parking attributes) and land in `patchRecords`.
  */
 const summarize = (records: readonly ChildListRecord[]): Tally => {
 	const events = new Map<Node, string[]>();
@@ -89,21 +91,15 @@ const summarize = (records: readonly ChildListRecord[]): Tally => {
 		const added = Array.from(record.addedNodes),
 			removed = Array.from(record.removedNodes);
 		for (const node of added) {
-			if (isRow(node)) {
-				tally.addedRows += 1;
-			}
 			push(node, removed.includes(node) ? 'M' : 'A');
 		}
 		for (const node of removed) {
-			if (isRow(node)) {
-				tally.removedRows += 1;
-			}
 			if (!added.includes(node)) {
 				push(node, 'R');
 			}
 		}
 	}
-	for (const seq of events.values()) {
+	for (const [node, seq] of events) {
 		for (let i = 0; i < seq.length; i += 1) {
 			const ev = seq[i],
 				next = seq[i + 1];
@@ -112,8 +108,10 @@ const summarize = (records: readonly ChildListRecord[]): Tally => {
 			} else if (next === undefined) {
 				if (ev === 'A') {
 					tally.netInserted += 1;
+					tally.addedRows += isRow(node) ? 1 : 0;
 				} else {
 					tally.netRemoved += 1;
+					tally.removedRows += isRow(node) ? 1 : 0;
 				}
 			} else if (ev === 'R' && next === 'A') {
 				tally.movePairs += 1;
@@ -218,7 +216,7 @@ suite('recycleRows pool mutations', () => {
 		assert.equal(
 			tally.movePairs * 2 + tally.atomicMoves,
 			tally.total,
-			'every move is an R->A pair or one atomic record — and the ring makes none',
+			'every move is an R->A pair or one atomic record (R2.a DOM order)',
 		);
 		assert.equal(
 			tally.interiorChildList,
@@ -232,9 +230,9 @@ suite('recycleRows pool mutations', () => {
 		);
 		assert.closeTo(
 			tally.patchRecords,
-			855,
-			300,
-			'the measured patch profile (855) stays in its band',
+			2080,
+			400,
+			'the patch profile (2080: rebind patches + R2.d parking attributes) stays in its band',
 		);
 		assert.equal(
 			renderedItems.size,

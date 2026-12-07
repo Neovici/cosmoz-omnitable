@@ -44,6 +44,32 @@ interface Anchor {
 	top: number;
 }
 
+/**
+ * Flags the longest strictly increasing run of `seq` — the rows already in
+ * place. Only the rest moves, so a ring slide (a rotation) costs one move.
+ */
+const longestRun = (seq: number[]): boolean[] => {
+	const keep = seq.map(() => false),
+		prev = seq.map(() => -1),
+		stretch = seq.map(() => 1);
+	let best = -1;
+	for (let i = 0; i < seq.length; i += 1) {
+		for (let j = 0; j < i; j += 1) {
+			if (seq[j] < seq[i] && stretch[j] + 1 > stretch[i]) {
+				stretch[i] = stretch[j] + 1;
+				prev[i] = j;
+			}
+		}
+		if (best < 0 || stretch[i] > stretch[best]) {
+			best = i;
+		}
+	}
+	for (let i = best; i >= 0; i = prev[i]) {
+		keep[i] = true;
+	}
+	return keep;
+};
+
 class RecycleRowsDirective extends AsyncDirective {
 	private items: readonly Flat[] = [];
 	private renderRow!: RenderRowFn;
@@ -73,6 +99,8 @@ class RecycleRowsDirective extends AsyncDirective {
 	private firstIndex = 0;
 	private lastIndex = -1;
 	private frameHandle = 0;
+	/** The row holding `document.activeElement` (R2.c); -1 when none. */
+	private pinnedSlot = -1;
 
 	constructor(partInfo: PartInfo) {
 		super(partInfo);
@@ -99,7 +127,9 @@ class RecycleRowsDirective extends AsyncDirective {
 			this.install(part);
 		}
 		this.renderRow = params.renderRow;
-		this.overscan = params.overscan ?? 5;
+		// R2.e: at least one row of runway on both sides — without the top one
+		// Shift+Tab escapes at the first visible row (measured).
+		this.overscan = Math.max(1, params.overscan ?? 5);
 		this.estimatedRowHeight = params.estimatedRowHeight ?? 48;
 
 		const items = params.items ?? [];
@@ -199,11 +229,13 @@ class RecycleRowsDirective extends AsyncDirective {
 			passive: true,
 		});
 		window.addEventListener('resize', this.onResize);
+		this.host?.addEventListener('focusout', this.onFocusOut);
 	}
 
 	private teardownListeners(): void {
 		(this.scroller ?? window).removeEventListener('scroll', this.onScroll);
 		window.removeEventListener('resize', this.onResize);
+		this.host?.removeEventListener('focusout', this.onFocusOut);
 	}
 
 	private readonly onScroll = (): void => {
@@ -212,6 +244,24 @@ class RecycleRowsDirective extends AsyncDirective {
 
 	private readonly onResize = (): void => {
 		this.scheduleFrame();
+	};
+
+	/**
+	 * The frozen row unfreezes the moment focus leaves it — in this same
+	 * update, never on a later data pass (F7). Focus moves dispatch several
+	 * events before settling, so the check waits for the microtask where
+	 * `:focus-within` is final (a row-internal move must not unfreeze).
+	 */
+	private readonly onFocusOut = (): void => {
+		queueMicrotask(() => {
+			if (
+				this.rows.findIndex((row) => row.matches(':focus-within')) ===
+				this.pinnedSlot
+			) {
+				return;
+			}
+			this.sync(true);
+		});
 	};
 
 	/**
@@ -399,9 +449,29 @@ class RecycleRowsDirective extends AsyncDirective {
 			this.placed.push(Number.NaN);
 		}
 		while (this.rows.length > target) {
-			this.rows.pop()!.remove();
-			this.bindings.pop();
-			this.placed.pop();
+			this.dropRow();
+		}
+	}
+
+	/**
+	 * Drops the last expendable slot; the focus-pinned row is never dropped —
+	 * removing it would blur the user's edit onto `body` (R2.c).
+	 */
+	private dropRow(): void {
+		const last = this.rows.length - 1;
+		let slot = last;
+		if (slot === this.pinnedSlot) {
+			slot = this.rows.findIndex((_row, index) => index !== this.pinnedSlot);
+		}
+		if (slot < 0) {
+			return;
+		}
+		this.rows[slot].remove();
+		this.rows.splice(slot, 1);
+		this.bindings.splice(slot, 1);
+		this.placed.splice(slot, 1);
+		if (this.pinnedSlot > slot) {
+			this.pinnedSlot -= 1;
 		}
 	}
 
@@ -417,15 +487,6 @@ class RecycleRowsDirective extends AsyncDirective {
 	private capacity(): number {
 		return (
 			Math.ceil(this.viewportHeight() / MIN_ROW_HEIGHT) + 2 * this.overscan + 1
-		);
-	}
-
-	/** Actively bound rows; the rest of the pool keeps cached pairings. */
-	private windowSize(): number {
-		return Math.min(
-			this.capacity() - 1,
-			Math.ceil(this.viewportHeight() / this.estimatedRowHeight) +
-				2 * this.overscan,
 		);
 	}
 
@@ -450,10 +511,13 @@ class RecycleRowsDirective extends AsyncDirective {
 	}
 
 	/**
-	 * Binds the sliding window by ring (`slot i -> pool[i % rows]`) and, on a
-	 * `full` pass (data change), re-validates the parked pairings. A slot keeps
-	 * its cached pairing across scrolls: a round trip within the cached span
-	 * rebinds nothing (Q1e).
+	 * Binds the sliding window and, on a `full` pass (data change), re-validates
+	 * the parked pairings. The window is geometric (R2.e): the visible rows plus
+	 * `overscan` rows above and below — never an estimate-times-viewport count,
+	 * which would park rows the user can see as soon as `estimatedRowHeight`
+	 * drifts. Slot assignment stays ring (`slot i -> pool[i % rows]`), so a
+	 * slot keeps its cached pairing across scrolls (Q1e); the only deviations
+	 * live around the focus-pinned row (R2.c).
 	 */
 	private sync(full: boolean): void {
 		const { items, rows, bindings } = this,
@@ -463,17 +527,54 @@ class RecycleRowsDirective extends AsyncDirective {
 			this.emitVisibility(0, -1);
 			return;
 		}
-		const size = Math.min(this.windowSize(), count, pool),
-			at = this.metrics.indexAt(this.scrollPos()),
+		this.refreshPin();
+		const pinned = this.pinnedSlot,
+			visibleFirst = Math.min(
+				this.metrics.indexAt(this.scrollPos()),
+				Math.max(0, count - 1),
+			),
+			visibleLast = Math.min(
+				this.metrics.indexAt(this.scrollPos() + this.viewportHeight() - 1),
+				count - 1,
+			),
+			size = Math.min(
+				Math.max(0, visibleLast - visibleFirst + 1) + 2 * this.overscan,
+				count,
+				pool,
+			),
 			first = Math.min(
-				Math.max(0, at - this.overscan),
+				Math.max(0, visibleFirst - this.overscan),
 				Math.max(0, count - size),
 			),
 			windowEnd = Math.min(first + size, count),
-			spanEnd = Math.min(first + pool, count);
+			spanEnd = Math.min(first + pool, count),
+			ghost = this.ghostIndex(first, windowEnd),
+			claimed = new Set<number>(),
+			ring = new Set<number>();
 
 		for (let i = first; i < windowEnd; i += 1) {
-			this.bindSlot(i % pool, items[i], i);
+			if (i !== ghost) {
+				ring.add(i % pool);
+			}
+		}
+		for (let i = first; i < windowEnd; i += 1) {
+			if (i === ghost) {
+				// F7: the frozen row stands in for its index — one stale row,
+				// never a second row stacked on the same offset.
+				continue;
+			}
+			let slot = i % pool;
+			if (slot === pinned || claimed.has(slot)) {
+				slot = this.escapeSlot(ring, claimed);
+				if (slot < 0) {
+					continue;
+				}
+			}
+			claimed.add(slot);
+			this.bindSlot(slot, items[i], i);
+		}
+		if (pinned >= 0) {
+			claimed.add(pinned);
 		}
 		if (full) {
 			const natural = new Map<number, number>();
@@ -481,15 +582,11 @@ class RecycleRowsDirective extends AsyncDirective {
 				natural.set(i % pool, i);
 			}
 			for (let slot = 0; slot < pool; slot += 1) {
-				const binding = bindings[slot];
-				if (
-					binding !== undefined &&
-					binding.index >= first &&
-					binding.index < windowEnd
-				) {
+				if (claimed.has(slot)) {
 					continue;
 				}
-				if (binding !== undefined && this.isLive(binding, slot, pool)) {
+				const binding = bindings[slot];
+				if (binding !== undefined && this.isLive(binding)) {
 					// Parked pairing survives; re-applied so renderFn/ctx churn
 					// still reaches the row.
 					this.bindSlot(slot, binding.item, binding.index);
@@ -500,20 +597,236 @@ class RecycleRowsDirective extends AsyncDirective {
 			}
 		}
 		for (let slot = 0; slot < pool; slot += 1) {
+			this.applyPark(slot, first, windowEnd);
 			this.place(slot);
 		}
+		this.orderRows(first, windowEnd);
 		this.spacer!.style.height = `${this.metrics.total}px`;
 		this.emitVisibility(first, windowEnd - 1);
 	}
 
 	/** A parked pairing survives while its item sits at its index, ring-consistent. */
-	private isLive(binding: SlotBinding, slot: number, pool: number): boolean {
+	private isLive(binding: SlotBinding): boolean {
 		return (
 			binding.index >= 0 &&
 			binding.index < this.items.length &&
 			this.items[binding.index] === binding.item &&
-			binding.index % pool === slot
+			binding.index % this.rows.length === this.bindings.indexOf(binding)
 		);
+	}
+
+	/**
+	 * The slot for a window item whose ring slot is taken by the pinned row.
+	 * Only slots outside the window's ring set qualify, so ring pairings keep
+	 * their homes and the borrowing stays a one-slot excursion (R2.c's "+1").
+	 */
+	private escapeSlot(
+		ring: ReadonlySet<number>,
+		claimed: ReadonlySet<number>,
+	): number {
+		const pool = this.rows.length;
+		for (let slot = 0; slot < pool; slot += 1) {
+			if (
+				slot !== this.pinnedSlot &&
+				!claimed.has(slot) &&
+				!ring.has(slot) &&
+				this.bindings[slot] === undefined
+			) {
+				return slot;
+			}
+		}
+		for (let slot = 0; slot < pool; slot += 1) {
+			if (slot !== this.pinnedSlot && !claimed.has(slot) && !ring.has(slot)) {
+				return slot;
+			}
+		}
+		return -1;
+	}
+
+	/**
+	 * R2.c/F7: the row under focus is never recycled, parked or moved with
+	 * `insertBefore`. When its binding stops being current (dead item, or a new
+	 * ref for the same key) it freezes on the old item and wears
+	 * `data-stale-item` — the one conscious stale row, only while focused.
+	 */
+	private refreshPin(): void {
+		const pinned = this.rows.findIndex((row) => row.matches(':focus-within'));
+		if (pinned === this.pinnedSlot) {
+			this.markStale(pinned);
+			return;
+		}
+		const released = this.pinnedSlot;
+		this.pinnedSlot = pinned;
+		if (released >= 0) {
+			this.releaseRow(released);
+		}
+		this.markStale(pinned);
+	}
+
+	/** F7 at `focusout`: rebind to the matching item or park (P3). */
+	private releaseRow(slot: number): void {
+		const frozen = this.bindings[slot];
+		this.setStale(this.rows[slot], false);
+		if (frozen === undefined) {
+			return;
+		}
+		const key = cacheKey(frozen.item),
+			index = this.items.findIndex((item) => cacheKey(item) === key);
+		this.bindSlot(slot, index < 0 ? undefined : this.items[index], index);
+	}
+
+	private markStale(slot: number): void {
+		if (slot < 0) {
+			return;
+		}
+		const binding = this.bindings[slot];
+		this.setStale(
+			this.rows[slot],
+			binding !== undefined && !this.isCurrent(binding),
+		);
+	}
+
+	private setStale(row: PoolRow, stale: boolean): void {
+		if (row.hasAttribute('data-stale-item') !== stale) {
+			row.toggleAttribute('data-stale-item', stale);
+		}
+	}
+
+	private isCurrent(binding: SlotBinding): boolean {
+		return this.items[binding.index] === binding.item;
+	}
+
+	/**
+	 * The pinned row stands in for its own index — current or frozen — so the
+	 * window never stacks a second row on the same offset.
+	 */
+	private ghostIndex(first: number, windowEnd: number): number {
+		const pinned = this.pinnedSlot;
+		if (pinned < 0) {
+			return -1;
+		}
+		const binding = this.bindings[pinned];
+		if (binding === undefined) {
+			return -1;
+		}
+		return binding.index >= first && binding.index < windowEnd
+			? binding.index
+			: -1;
+	}
+
+	/**
+	 * R2.d/P2: parked rows are `inert` AND `visibility: hidden` — `inert` alone
+	 * still paints stale transforms into the viewport after a swap +
+	 * re-anchor (1 stale row measured), and `aria-hidden` alone excludes
+	 * nothing (7/7 focusables still tabbable — do not use it by itself).
+	 */
+	private isParked(slot: number, first: number, windowEnd: number): boolean {
+		if (slot === this.pinnedSlot) {
+			return false;
+		}
+		const binding = this.bindings[slot];
+		if (binding === undefined) {
+			return true;
+		}
+		if (binding.index < first || binding.index >= windowEnd) {
+			return true;
+		}
+		// P2/R2.g: a transform outside the scroll extent is parked too.
+		const y = this.metrics.prefix(binding.index);
+		return y < 0 || y >= this.metrics.total;
+	}
+
+	private applyPark(slot: number, first: number, windowEnd: number): void {
+		const parked = this.isParked(slot, first, windowEnd),
+			row = this.rows[slot];
+		// Attributes only: a property set on a pion row schedules a re-render,
+		// and parking must never re-render (R1.o).
+		if (row.hasAttribute('inert') !== parked) {
+			row.toggleAttribute('inert', parked);
+		}
+		const visibility = parked ? 'hidden' : '';
+		if (row.style.visibility !== visibility) {
+			row.style.visibility = visibility;
+		}
+		if (row.hasAttribute('aria-hidden') !== parked) {
+			row.toggleAttribute('aria-hidden', parked);
+		}
+	}
+
+	/**
+	 * R2.a: pool children in visual order — active rows by index, parked rows
+	 * at the tail. Tab follows DOM order, so this is what makes Tab follow the
+	 * eye. Only rows outside the longest ordered run move (a ring slide is a
+	 * rotation = one move, not one per row): `moveBefore` keeps focus and
+	 * re-renders nothing (R1.g, `connectedMoveCallback`), while the
+	 * `insertBefore` fallback only ever touches an unfocused row and shares the
+	 * rebind tick, so its forced re-render coalesces (R1.f/R2.b).
+	 */
+	private rowOrder(first: number, windowEnd: number): PoolRow[] {
+		const active: number[] = [],
+			tail: number[] = [];
+		for (let slot = 0; slot < this.rows.length; slot += 1) {
+			(this.isParked(slot, first, windowEnd) ? tail : active).push(slot);
+		}
+		active.sort((a, b) => this.bindings[a]!.index - this.bindings[b]!.index);
+		return [...active, ...tail].map((slot) => this.rows[slot]);
+	}
+
+	private orderRows(first: number, windowEnd: number): void {
+		const order = this.rowOrder(first, windowEnd),
+			parent = this.rows[0].parentNode;
+		if (parent === null) {
+			return;
+		}
+		const seen = new Map<PoolRow, number>();
+		let position = 0;
+		for (const child of Array.from(parent.childNodes)) {
+			const row = this.rows.find((candidate) => candidate === child);
+			if (row !== undefined) {
+				seen.set(row, position);
+				position += 1;
+			}
+		}
+		const keep = longestRun(order.map((row) => seen.get(row) ?? -1));
+		let ref: Node = this.anchor!;
+		for (let i = order.length - 1; i >= 0; i -= 1) {
+			const row = order[i];
+			if (keep[i]) {
+				ref = row;
+				continue;
+			}
+			this.moveRowBefore(row, ref, parent);
+			ref = row;
+		}
+	}
+
+	private moveRowBefore(row: PoolRow, ref: Node, parent: ParentNode): void {
+		if (ref === row || row.parentNode !== parent || ref.parentNode !== parent) {
+			return;
+		}
+		if (typeof parent.moveBefore === 'function') {
+			parent.moveBefore(row, ref);
+			return;
+		}
+		if (row.matches(':focus-within')) {
+			// R2.b: `insertBefore` on a focused row emits blur + focusout and
+			// drops the edit on `body` (measured). Leave the row in place.
+			return;
+		}
+		parent.insertBefore(row, ref);
+	}
+
+	/** One row per item ref, always — the pinned row excepted (R2.c). */
+	private releaseItem(item: Flat, slot: number): void {
+		for (let other = 0; other < this.bindings.length; other += 1) {
+			if (
+				other !== slot &&
+				other !== this.pinnedSlot &&
+				this.bindings[other]?.item === item
+			) {
+				this.bindSlot(other, undefined, -1);
+			}
+		}
 	}
 
 	private bindSlot(slot: number, item: Flat | undefined, index: number): void {
@@ -529,6 +842,7 @@ class RecycleRowsDirective extends AsyncDirective {
 			row.index = undefined;
 			return;
 		}
+		this.releaseItem(item, slot);
 		if (
 			current !== undefined &&
 			current.item === item &&
