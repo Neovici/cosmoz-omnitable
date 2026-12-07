@@ -129,8 +129,12 @@ const patchResponsive = (
 	for (const row of rowsOf(groupedList)) {
 		if (touched.collapsed) {
 			patchSet(row, 'cosmoz-omnitable-item-expand', sets.collapsedColumns);
-			// the shared expand control is part of the same default row
-			const toggle = ownTarget<HTMLElement>(row, 'cosmoz-button.expand');
+			// Mirrors `?hidden` on render-item's own expand toggle. The group
+			// fold shares the `expand` class and is never a target here.
+			const toggle = ownTarget<HTMLElement>(
+				row,
+				'.itemRow-wrapper cosmoz-button.expand',
+			);
 			if (toggle != null) {
 				toggle.toggleAttribute('hidden', sets.collapsedColumns.length === 0);
 			}
