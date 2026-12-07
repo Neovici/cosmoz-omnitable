@@ -25,30 +25,45 @@ const ROW_H = 40;
 interface Tally {
 	total: number;
 	movePairs: number;
+	atomicMoves: number;
 	lifecyclePairs: number;
 	netInserted: number;
 	netRemoved: number;
 	addedRows: number;
 	removedRows: number;
 	interiorChildList: number;
+	patchRecords: number;
+}
+
+/** The `childList` slice of a `MutationRecord` — `summarize` also classifies
+ * synthesized records (the atomic move form `moveBefore` emits). */
+interface ChildListRecord {
+	type: string;
+	target: Node;
+	addedNodes: ArrayLike<Node>;
+	removedNodes: ArrayLike<Node>;
 }
 
 /**
  * Folds each node's childList event sequence per the measured convention:
- * R->A (or one record holding the node on both sides) = move, A->R =
- * lifecycle, trailing A/R = net insert/delete (spec §3.1).
+ * R->A across two records or one record holding the node on both sides =
+ * move (`movePairs` / `atomicMoves`, spec §3.1/R1.e), A->R = lifecycle,
+ * trailing A/R = net insert/delete. `characterData`/`attributes` records are
+ * the patch-only rebind profile and land in `patchRecords`.
  */
-const summarize = (records: readonly MutationRecord[]): Tally => {
+const summarize = (records: readonly ChildListRecord[]): Tally => {
 	const events = new Map<Node, string[]>();
 	const tally: Tally = {
 		total: 0,
 		movePairs: 0,
+		atomicMoves: 0,
 		lifecyclePairs: 0,
 		netInserted: 0,
 		netRemoved: 0,
 		addedRows: 0,
 		removedRows: 0,
 		interiorChildList: 0,
+		patchRecords: 0,
 	};
 	const isRow = (node: Node) =>
 			node instanceof Element && node.localName === 'cosmoz-grouped-list-row',
@@ -59,6 +74,9 @@ const summarize = (records: readonly MutationRecord[]): Tally => {
 		};
 	for (const record of records) {
 		if (record.type !== 'childList') {
+			if (record.type === 'characterData' || record.type === 'attributes') {
+				tally.patchRecords += 1;
+			}
 			continue;
 		}
 		tally.total += 1;
@@ -90,7 +108,7 @@ const summarize = (records: readonly MutationRecord[]): Tally => {
 			const ev = seq[i],
 				next = seq[i + 1];
 			if (ev === 'M') {
-				tally.movePairs += 1;
+				tally.atomicMoves += 1;
 			} else if (next === undefined) {
 				if (ev === 'A') {
 					tally.netInserted += 1;
@@ -198,14 +216,25 @@ suite('recycleRows pool mutations', () => {
 		assert.equal(tally.addedRows, 0, 'zero row insertions');
 		assert.equal(tally.removedRows, 0, 'zero row removals');
 		assert.equal(
-			tally.movePairs * 2,
+			tally.movePairs * 2 + tally.atomicMoves,
 			tally.total,
-			'any move is a same-node R->A pair — and the ring makes none',
+			'every move is an R->A pair or one atomic record — and the ring makes none',
 		);
 		assert.equal(
 			tally.interiorChildList,
 			0,
-			'same-shape rebinds patch rows, never rebuild them',
+			'rebinds never rebuild a row interior (childList inside rows: 0)',
+		);
+		assert.isAbove(
+			tally.patchRecords,
+			0,
+			'rebinds patch rows in place (characterData + attributes)',
+		);
+		assert.closeTo(
+			tally.patchRecords,
+			855,
+			300,
+			'the measured patch profile (855) stays in its band',
 		);
 		assert.equal(
 			renderedItems.size,
@@ -242,6 +271,79 @@ suite('recycleRows pool mutations', () => {
 			0,
 			'an identical quadruple reassignment renders nothing',
 		);
+	});
+
+	test('a move folds to one move in either record form (R1.e)', async () => {
+		const host = document.createElement('div'),
+			node = document.createElement('i'),
+			other = document.createElement('b');
+		host.append(node, other);
+
+		// Pair form: one node removed and reinserted across two records.
+		const pairRecords: ChildListRecord[] = [],
+			pairObserver = new MutationObserver((batch) =>
+				pairRecords.push(...batch),
+			);
+		pairObserver.observe(host, { childList: true });
+		host.removeChild(node);
+		host.insertBefore(node, other);
+		await nextFrame();
+		pairObserver.disconnect();
+		const pairTally = summarize(pairRecords);
+		assert.equal(pairTally.movePairs, 1, 'R->A across two records is one move');
+		assert.equal(pairTally.atomicMoves, 0, 'and not an atomic one');
+		assert.equal(
+			pairTally.movePairs * 2 + pairTally.atomicMoves,
+			pairTally.total,
+			'the move invariant holds on the pair form',
+		);
+
+		// Atomic form: one record holding the node on both sides — what
+		// `moveBefore` is specified to emit. Synthesized so the classifier's
+		// shape stays pinned on browsers whose `moveBefore` still reports the
+		// pair form.
+		const atomicTally = summarize([
+			{
+				type: 'childList',
+				target: host,
+				addedNodes: [other],
+				removedNodes: [other],
+			},
+		]);
+		assert.equal(
+			atomicTally.atomicMoves,
+			1,
+			'a same-record add + remove is one atomic move',
+		);
+		assert.equal(atomicTally.movePairs, 0, 'and not a pair move');
+		assert.equal(
+			atomicTally.movePairs * 2 + atomicTally.atomicMoves,
+			atomicTally.total,
+			'the move invariant holds on the atomic form',
+		);
+
+		// A real move folds to one move whichever form the browser emits.
+		if ('moveBefore' in host) {
+			const moveRecords: ChildListRecord[] = [],
+				moveObserver = new MutationObserver((batch) =>
+					moveRecords.push(...batch),
+				);
+			moveObserver.observe(host, { childList: true });
+			host.moveBefore(other, node);
+			await nextFrame();
+			moveObserver.disconnect();
+			const moveTally = summarize(moveRecords);
+			assert.equal(
+				moveTally.movePairs + moveTally.atomicMoves,
+				1,
+				'moveBefore folds to one move',
+			);
+			assert.equal(
+				moveTally.movePairs * 2 + moveTally.atomicMoves,
+				moveTally.total,
+				'the move invariant holds on the real move',
+			);
+		}
 	});
 
 	suite('capacity', () => {
