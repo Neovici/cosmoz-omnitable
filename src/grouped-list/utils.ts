@@ -11,7 +11,7 @@ const itemGroups = new WeakMap<Item, GroupItem<Item>>();
 const getItemGroup = (item: Item): GroupItem<Item> | undefined =>
 	itemGroups.get(item);
 
-const isGroup = (item: unknown): item is GroupItem =>
+const isGroup = (item: unknown): item is GroupItem<Item> =>
 	item ? (item as GroupItem).items instanceof Array : false;
 
 const _assertDataIsHomogeneous = (data: unknown[]): void => {

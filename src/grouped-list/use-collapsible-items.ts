@@ -1,6 +1,10 @@
 import { useCallback, useState } from '@pionjs/pion';
 import type { Item } from '../lib/types';
-import { DerivedStateStore, type StateChange } from './derived-state';
+import {
+	DerivedStateStore,
+	type ItemKey,
+	type StateChange,
+} from './derived-state';
 import { isGroup, type GroupItem } from './utils';
 
 export const useCollapsibleItems = (
@@ -60,6 +64,11 @@ export const useCollapsibleItems = (
 		isFolded = useCallback(
 			(group: Item | GroupItem<Item>): boolean => store.isFolded(group),
 			[],
+		),
+		// The store's identity extractor; the selection diff keys rows with it.
+		keyOf = useCallback(
+			(item: Item | GroupItem<Item>): ItemKey => store.keyOf(item),
+			[],
 		);
 
 	return {
@@ -67,6 +76,7 @@ export const useCollapsibleItems = (
 		toggleCollapse,
 		isExpanded,
 		isFolded,
+		keyOf,
 		// Recompute signal: a fresh identity per committed change, none otherwise.
 		stateChange,
 	};

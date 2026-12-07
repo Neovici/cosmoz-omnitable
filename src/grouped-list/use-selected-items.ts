@@ -1,16 +1,30 @@
-import { useCallback, useEffect, useProperty, useState } from '@pionjs/pion';
+import { useCallback, useEffect, useMemo, useProperty } from '@pionjs/pion';
 import type { Item } from '../lib/types';
 import { All, type TSelection } from '../lib/utils';
-import { GroupItem, isGroup } from './utils';
+import {
+	flipAllChange,
+	itemKey,
+	type ItemKey,
+	type ItemKeyFn,
+	type StateChange,
+} from './derived-state';
+import { isGroup, type GroupItem } from './utils';
 
 export interface UseSelectedItemsParams {
 	compareItemsFn: <T>(a: T, b: T) => boolean;
 	data: (Item | GroupItem<Item>)[];
 	flatData: (Item | GroupItem<Item>)[] | undefined;
+	/** The row-state store's identity extractor; defaults to `itemKey`. */
+	keyOf?: ItemKeyFn;
 }
 
 export interface UseSelectedItemsResult {
 	selectedItems: TSelection<Item>;
+	/**
+	 * Fresh identity per committed change (A5.1): the key diff driving
+	 * targeted `.rev` invalidation.
+	 */
+	selectionChange: StateChange | undefined;
 	isItemSelected: (item: Item) => boolean;
 	isGroupSelected: (group: GroupItem<Item>) => boolean;
 	isSelected: (item: Item | GroupItem<Item>) => boolean;
@@ -23,140 +37,284 @@ export interface UseSelectedItemsResult {
 	toggleSelectTo: (item: Item | GroupItem<Item>, selected?: boolean) => void;
 }
 
+interface SelectionLive {
+	selectedItems: TSelection<Item>;
+	data: (Item | GroupItem<Item>)[];
+	flatData: (Item | GroupItem<Item>)[] | undefined;
+	compareItemsFn: <T>(a: T, b: T) => boolean;
+	keyOf: ItemKeyFn;
+	lastSelection: Item | GroupItem<Item> | undefined;
+	/** The tick's commit changes (A5.1); each carries only the keys it moved. */
+	pending: StateChange[];
+	/** Fresh identity per committed selection change (A5.1). */
+	change: StateChange | undefined;
+}
+
+/** The items a selection op on `item` moves: its children for a group. */
+const membersOf = (item: Item | GroupItem<Item>): Item[] =>
+	isGroup(item) && item.items ? item.items : [item];
+
+/**
+ * One commit's change (A9.2), keyed by the members it moves — O(delta), never
+ * a scan of the selection.
+ */
+const membersChange = (
+	keyOf: ItemKeyFn,
+	added: Item[],
+	removed: Item[],
+): StateChange => {
+	const addedKeys = added.map(keyOf),
+		removedKeys = removed.map(keyOf);
+	return {
+		flag: 'selected',
+		added: addedKeys,
+		removed: removedKeys,
+		all: new Set<ItemKey>([...addedKeys, ...removedKeys]),
+	};
+};
+
+/**
+ * Key diff of a write no commit handler owns (A9.2): the `selectedItems`
+ * setter and the pruning pass. `All` on either side stays an O(1) flip;
+ * identity churn without semantic change produces no change.
+ */
+const selectionChangeOf = (
+	prev: TSelection<Item>,
+	next: TSelection<Item>,
+	keyOf: ItemKeyFn,
+): StateChange | undefined => {
+	if (prev === next) {
+		return undefined;
+	}
+	if (prev === All || next === All) {
+		return flipAllChange('selected');
+	}
+	const before = new Set<ItemKey>(prev.map(keyOf)),
+		after = new Set<ItemKey>(next.map(keyOf)),
+		added = [...after].filter((key) => !before.has(key)),
+		removed = [...before].filter((key) => !after.has(key));
+	if (added.length === 0 && removed.length === 0) {
+		return undefined;
+	}
+	return {
+		flag: 'selected',
+		added,
+		removed,
+		all: new Set<ItemKey>([...added, ...removed]),
+	};
+};
+
+/**
+ * The change of one committed transition (A5.1): the tick's commit keys
+ * coalesce into one change. A jump the keys cannot account for is a foreign
+ * write folded into the tick — the array diff then covers the transition whole.
+ */
+const commitChangeOf = (
+	live: SelectionLive,
+	next: TSelection<Item>,
+	keyOf: ItemKeyFn,
+): StateChange | undefined => {
+	const { pending, selectedItems: prev } = live;
+	if (pending.length === 0) {
+		return selectionChangeOf(prev, next, keyOf);
+	}
+	const added: ItemKey[] = [],
+		removed: ItemKey[] = [],
+		all = new Set<ItemKey>();
+	for (const change of pending) {
+		if (change.allItems) {
+			// a block commit covers any coalesced write — O(1), no keys
+			return change;
+		}
+		for (const key of change.added) {
+			added.push(key);
+			all.add(key);
+		}
+		for (const key of change.removed) {
+			removed.push(key);
+			all.add(key);
+		}
+	}
+	return Array.isArray(prev) &&
+		Array.isArray(next) &&
+		added.length - removed.length === next.length - prev.length
+		? { flag: 'selected', added, removed, all }
+		: selectionChangeOf(prev, next, keyOf);
+};
+
 export const useSelectedItems = ({
 	compareItemsFn,
 	data,
 	flatData,
+	keyOf = itemKey,
 }: UseSelectedItemsParams): UseSelectedItemsResult => {
 	const [selectedItems, setSelectedItems] = useProperty<TSelection<Item>>(
-		'selectedItems',
-		() => [],
-	);
-	const [lastSelection, setLastSelection] = useState<Item | GroupItem<Item>>();
+			'selectedItems',
+			() => [],
+		),
+		// Handlers read state here at call time (A5.2): a closure over
+		// `selectedItems`/`flatData` goes stale as soon as rows keep their identity.
+		live = useMemo<SelectionLive>(
+			() => ({
+				selectedItems,
+				data,
+				flatData,
+				compareItemsFn,
+				keyOf,
+				lastSelection: undefined,
+				pending: [],
+				change: undefined,
+			}),
+			[],
+		);
+
+	// Render-bound: commits land before the render, so several writes in one
+	// tick coalesce into one change over the committed values.
+	if (live.selectedItems !== selectedItems) {
+		live.change = commitChangeOf(live, selectedItems, keyOf);
+		live.pending = [];
+	}
+	live.selectedItems = selectedItems;
+	live.data = data;
+	live.flatData = flatData;
+	live.compareItemsFn = compareItemsFn;
+	live.keyOf = keyOf;
+
 	/**
 	 * Check if item is selected.
 	 */
-	const isItemSelected = useCallback(
-		(item: Item) => selectedItems === All || selectedItems.includes(item),
-		[selectedItems],
-	);
-	/**
-	 * Check if group is selected.
-	 */
-	const isGroupSelected = useCallback(
-		(group: GroupItem<Item>) =>
-			selectedItems === All || (group?.items?.every(isItemSelected) ?? false),
-		[selectedItems, isItemSelected],
-	);
-	/**
-	 * Check if item.group is selected.
-	 */
-	const isSelected = useCallback(
-		(item: Item | GroupItem<Item>) =>
-			isItemSelected(item as Item) || isGroupSelected(item as GroupItem<Item>),
-		[isItemSelected, isGroupSelected],
-	);
-	/**
-	 * Add an item/group to the list of selected items.
-	 */
-	const select = useCallback((item: Item | GroupItem<Item>) => {
-		const groupItem = item as GroupItem<Item>;
-		const items = groupItem.items ?? [item as Item];
-		setSelectedItems((selection) => {
-			if (selection === All) {
-				return selection;
+	const isItemSelected = useCallback((item: Item): boolean => {
+			const selection = live.selectedItems;
+			return selection === All || selection.includes(item);
+		}, []),
+		/**
+		 * Check if group is selected.
+		 */
+		isGroupSelected = useCallback(
+			(group: GroupItem<Item>): boolean =>
+				live.selectedItems === All ||
+				(group.items?.every(isItemSelected) ?? false),
+			[isItemSelected],
+		),
+		/**
+		 * Check if item.group is selected.
+		 */
+		isSelected = useCallback(
+			(item: Item | GroupItem<Item>): boolean =>
+				isItemSelected(item) || (isGroup(item) && isGroupSelected(item)),
+			[isItemSelected, isGroupSelected],
+		),
+		/**
+		 * Add an item/group to the list of selected items.
+		 */
+		select = useCallback((item: Item | GroupItem<Item>) => {
+			const items = membersOf(item),
+				selection = live.selectedItems;
+			if (selection !== All) {
+				const fresh = items.filter((i: Item) => !selection.includes(i));
+				if (fresh.length > 0) {
+					live.pending.push(membersChange(live.keyOf, fresh, []));
+				}
 			}
-			return [
-				...selection,
-				...items.filter((i: Item) => !selection.includes(i)),
-			];
-		});
-		setLastSelection(item);
-	}, []);
-	/**
-	 * Removes an item/group from the list of selected items.
-	 */
-	const deselect = useCallback(
-		(item: Item | GroupItem<Item>) => {
-			const groupItem = item as GroupItem<Item>;
-			const items = groupItem.items ?? [item as Item];
 			setSelectedItems((selection) => {
 				if (selection === All) {
-					return (flatData ?? [])
+					return selection;
+				}
+				return [
+					...selection,
+					...items.filter((i: Item) => !selection.includes(i)),
+				];
+			});
+			live.lastSelection = item;
+		}, []),
+		/**
+		 * Removes an item/group from the list of selected items.
+		 */
+		deselect = useCallback((item: Item | GroupItem<Item>) => {
+			const items = membersOf(item),
+				selection = live.selectedItems;
+			if (selection === All) {
+				live.pending.push(flipAllChange('selected'));
+			} else {
+				const dropped = items.filter((i: Item) => selection.includes(i));
+				if (dropped.length > 0) {
+					live.pending.push(membersChange(live.keyOf, [], dropped));
+				}
+			}
+			setSelectedItems((selection) => {
+				if (selection === All) {
+					return (live.flatData ?? [])
 						.filter((selectedItem) => !isGroup(selectedItem))
-						.filter(
-							(selectedItem) => !items.includes(selectedItem as Item),
-						) as Item[];
+						.filter((selectedItem) => !items.includes(selectedItem));
 				}
 				return selection.filter((i) => !items.includes(i));
 			});
-			setLastSelection(item);
-		},
-		[flatData],
-	);
-
-	const selectOnly = useCallback((item: Item | GroupItem<Item>) => {
-		const groupItem = item as GroupItem<Item>;
-		setSelectedItems(groupItem.items?.slice() || [item as Item]);
-		setLastSelection(item);
-	}, []);
-	/**
-	 * Select all items.
-	 */
-	const selectAll = useCallback(() => {
-		setSelectedItems(
-			data.flatMap((item) => {
-				const groupItem = item as GroupItem<Item>;
-				return groupItem.items || (item as Item);
-			}),
-		);
-		setLastSelection(undefined);
-	}, [data]);
-	/**
-	 * Deselect all selected items.
-	 */
-	const deselectAll = useCallback(() => {
-		setSelectedItems([]);
-		setLastSelection(undefined);
-	}, []);
-	/**
-	 * Toggles the selection of an item/group.
-	 */
-	const toggleSelect = useCallback(
-		(item: Item | GroupItem<Item>, selected = !isSelected(item)) =>
-			selected ? select(item) : deselect(item),
-		[isSelected],
-	);
-	const toggleSelectTo = useCallback(
-		(item: Item | GroupItem<Item>, selected?: boolean) => {
-			if (!flatData) return;
-
-			const last = lastSelection
-				? flatData.findIndex((i) => compareItemsFn(i, lastSelection))
-				: -1;
-			if (last < 0) {
-				return toggleSelect(item, selected);
+			live.lastSelection = item;
+		}, []),
+		selectOnly = useCallback((item: Item | GroupItem<Item>) => {
+			// the drop is O(previous selection) — the flip, never a key diff (V2)
+			live.pending.push(flipAllChange('selected'));
+			setSelectedItems(membersOf(item).slice());
+			live.lastSelection = item;
+		}, []),
+		/**
+		 * Select all items.
+		 */
+		selectAll = useCallback(() => {
+			live.pending.push(flipAllChange('selected'));
+			setSelectedItems(live.data.flatMap((item) => membersOf(item)));
+			live.lastSelection = undefined;
+		}, []),
+		/**
+		 * Deselect all selected items.
+		 */
+		deselectAll = useCallback(() => {
+			const selection = live.selectedItems;
+			if (selection === All || selection.length > 0) {
+				live.pending.push(flipAllChange('selected'));
 			}
-			const [from, to] = [last, flatData.indexOf(item)].sort((a, b) => a - b);
-			flatData.slice(from, to + 1).forEach((item, i, items) => {
-				if (i > 0 && i < items.length - 1 && isGroup(item)) {
-					return;
+			setSelectedItems([]);
+			live.lastSelection = undefined;
+		}, []),
+		/**
+		 * Toggles the selection of an item/group.
+		 */
+		toggleSelect = useCallback(
+			(item: Item | GroupItem<Item>, selected = !isSelected(item)) =>
+				selected ? select(item) : deselect(item),
+			[isSelected, select, deselect],
+		),
+		toggleSelectTo = useCallback(
+			(item: Item | GroupItem<Item>, selected?: boolean) => {
+				const { flatData, compareItemsFn, lastSelection } = live;
+				if (!flatData) return;
+
+				const last = lastSelection
+					? flatData.findIndex((i) => compareItemsFn(i, lastSelection))
+					: -1;
+				if (last < 0) {
+					return toggleSelect(item, selected);
 				}
-				toggleSelect(item, selected);
-			});
-			setLastSelection(item);
-		},
-		[flatData, compareItemsFn, toggleSelect],
-	);
+				const [from, to] = [last, flatData.indexOf(item)].sort((a, b) => a - b);
+				flatData.slice(from, to + 1).forEach((entry, i, items) => {
+					if (i > 0 && i < items.length - 1 && isGroup(entry)) {
+						return;
+					}
+					toggleSelect(entry, selected);
+				});
+				live.lastSelection = item;
+			},
+			[toggleSelect],
+		);
 
 	// keep selected items across data updates
 	useEffect(
 		() =>
 			setSelectedItems((selectedItems) =>
 				selectedItems !== All && selectedItems.length > 0 && flatData
-					? (flatData.filter((i) =>
+					? flatData.filter((i) =>
 							selectedItems.find((item) => compareItemsFn(i, item)),
-						) as Item[])
+						)
 					: selectedItems,
 			),
 		[flatData],
@@ -164,6 +322,7 @@ export const useSelectedItems = ({
 
 	return {
 		selectedItems,
+		selectionChange: live.change,
 		isItemSelected,
 		isGroupSelected,
 		isSelected,
