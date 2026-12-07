@@ -55,16 +55,24 @@ export const useFastLayout = ({
 			config: settings.columns,
 		}),
 		styleSheet = useAdoptedStyleSheet(host),
-		collapsedNames = settings.columns
-			.filter(
-				(column, index) =>
-					layout[index] == null &&
-					column.name !== groupOnColumn?.name &&
-					!column.disabled,
-			)
-			.map((column) => column.name),
+		collapsedNames =
+			layout.length === 0
+				? []
+				: settings.columns
+						.filter(
+							(column, index) =>
+								layout[index] == null &&
+								column.name !== groupOnColumn?.name &&
+								!column.disabled,
+						)
+						.map((column) => column.name),
 		collapsedColumns = useMemo(
-			() => collapsedNames.map((name) => columns.find((c) => c.name === name)),
+			// a name can outrun its column between updates — a gone column is
+			// not collapsed, it is gone
+			() =>
+				collapsedNames
+					.map((name) => columns.find((c) => c.name === name))
+					.filter((c) => c != null),
 			[columns, collapsedNames.join()],
 		);
 
