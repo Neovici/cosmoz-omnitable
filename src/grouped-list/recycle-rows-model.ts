@@ -40,10 +40,11 @@ export interface RecycleRowsParams {
 	estimatedRowHeight?: number;
 	/**
 	 * H5 transition strategy. `'ro'` (default): estimates refined by
-	 * ResizeObserver measurements flushed in one rAF — ≤ 1 painted frame of
-	 * glitch at a height change. `'sync'`: additionally force-measures the
-	 * bound rows in the post-commit microtask — 0 px transient, ~0.2 ms per
-	 * window of rows.
+	 * ResizeObserver measurements flushed in one rAF — a transient at a height
+	 * change that lasts until those corrections land (pinned tolerantly in
+	 * `test/heights-live.test.ts`). `'sync'`: additionally force-measures the
+	 * bound rows in the post-commit microtask — 0 px transient at a height
+	 * change, at the cost of one synchronous read pass over the bound rows.
 	 */
 	measure?: 'ro' | 'sync';
 }
@@ -52,17 +53,19 @@ export interface RecycleRowsParams {
  * Live measurement-pipeline counters, published on the host element as
  * `recycleRowsMetrics` — the observable behind the H3/H4 contracts (which
  * indexes ever measured, and which deliveries died in the measure↔rebind
- * race).
+ * race). The published view is frozen and its fields are read-only;
+ * `measuredIndexes` is cloned per read, so a consumer watches the pipeline
+ * without ever mutating it.
  */
 export interface PoolMetrics {
 	/** ResizeObserver entries collected at delivery (write-free callback). */
-	collected: number;
+	readonly collected: number;
 	/** Measurements validated and written into the height model. */
-	applied: number;
+	readonly applied: number;
 	/** H4: dropped — the binding changed between delivery and flush. */
-	staleMeasuresDropped: number;
+	readonly staleMeasuresDropped: number;
 	/** Indexes whose height-model entry received a measurement, ever. */
-	measuredIndexes: Set<number>;
+	readonly measuredIndexes: ReadonlySet<number>;
 }
 
 /**

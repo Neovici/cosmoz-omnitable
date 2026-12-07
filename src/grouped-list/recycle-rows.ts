@@ -43,6 +43,35 @@ interface PendingMeasure {
 	height: number;
 }
 
+/** The mutable counters behind the frozen `PoolMetrics` view. */
+interface MeasureTally {
+	collected: number;
+	applied: number;
+	staleMeasuresDropped: number;
+	measured: Set<number>;
+}
+
+/**
+ * The view handed to consumers: frozen, live counters, and a cloned
+ * `measuredIndexes` per read — a consumer can watch the pipeline but never
+ * corrupt it.
+ */
+const metricsView = (tally: MeasureTally): PoolMetrics =>
+	Object.freeze({
+		get collected(): number {
+			return tally.collected;
+		},
+		get applied(): number {
+			return tally.applied;
+		},
+		get staleMeasuresDropped(): number {
+			return tally.staleMeasuresDropped;
+		},
+		get measuredIndexes(): ReadonlySet<number> {
+			return new Set(tally.measured);
+		},
+	});
+
 /** Host carrying the published `PoolMetrics` (the test/debug surface). */
 interface MetricsHost extends HTMLElement {
 	recycleRowsMetrics?: PoolMetrics;
@@ -137,12 +166,14 @@ class RecycleRowsDirective extends AsyncDirective {
 	private syncMeasureQueued = false;
 	/** Set when a per-kind average moves enough to re-price unmeasured rows. */
 	private estimatesMoved = false;
-	private readonly poolMetrics: PoolMetrics = {
+	/** The mutable counters behind the frozen public view. */
+	private readonly tally: MeasureTally = {
 		collected: 0,
 		applied: 0,
 		staleMeasuresDropped: 0,
-		measuredIndexes: new Set<number>(),
+		measured: new Set<number>(),
 	};
+	private readonly poolMetrics: PoolMetrics = metricsView(this.tally);
 
 	constructor(partInfo: PartInfo) {
 		super(partInfo);
@@ -453,7 +484,7 @@ class RecycleRowsDirective extends AsyncDirective {
 				index: binding.index,
 				height,
 			});
-			this.poolMetrics.collected += 1;
+			this.tally.collected += 1;
 		}
 		this.scheduleFrame();
 	};
@@ -480,7 +511,7 @@ class RecycleRowsDirective extends AsyncDirective {
 				current.index !== measure.index ||
 				measure.index >= this.items.length
 			) {
-				this.poolMetrics.staleMeasuresDropped += 1;
+				this.tally.staleMeasuresDropped += 1;
 				continue;
 			}
 			const old = this.heights[measure.index],
@@ -499,15 +530,15 @@ class RecycleRowsDirective extends AsyncDirective {
 		this.countMeasurement(item, height);
 		this.heights[index] = height;
 		this.metrics.set(index, height);
-		this.poolMetrics.applied += 1;
-		this.poolMetrics.measuredIndexes.add(index);
+		this.tally.applied += 1;
+		this.tally.measured.add(index);
 	}
 
 	/**
 	 * H5 `measure="sync"`: the forced pass runs in the microtask drain right
 	 * after the commit — past pion's read→write→write chain, where the rows
-	 * have rendered their new bindings but nothing has painted (0 px
-	 * transient, 0.2 ms / 13 rows measured).
+	 * have rendered their new bindings but nothing has painted (0 px transient
+	 * at a height change).
 	 */
 	private queueSyncMeasure(): void {
 		if (this.syncMeasureQueued) {

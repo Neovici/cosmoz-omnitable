@@ -17,4 +17,8 @@ opts into a forced post-commit measurement pass (0 px transient at height
 changes); the default keeps estimates plus anchored correction. Estimate
 refits moved off the per-frame path.
 
-Level: minor — no public contract changed; same series as `recycleRows`.
+Level: minor — additive surface, no existing contract changed; same series as
+`recycleRows`. Added: the `measure` option on `recycleRows`, the `PoolMetrics`
+type, and the `recycleRowsMetrics` property published on the host element — a
+frozen, read-only view (live counters, a cloned `measuredIndexes` set) through
+which consumers observe the pipeline without being able to mutate it.
