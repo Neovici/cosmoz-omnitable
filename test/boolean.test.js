@@ -114,12 +114,20 @@ suite('boolean pure functions', () => {
 		assert.equal(toXlsxValue(columnConfig2, data[1]), 'default false label');
 	});
 
-	test('item change updates valuePath', () => {
+	test('item change writes a copy and reports old and new item', () => {
 		const item = { boolean: false },
-			changeSpy = spy();
-		onItemChange({ dispatchEvent: changeSpy }, columnConfig, item, true);
-		assert.equal(item.boolean, true);
+			changeSpy = spy(),
+			newItem = onItemChange(
+				{ dispatchEvent: changeSpy },
+				columnConfig,
+				item,
+				true,
+			);
+		assert.equal(item.boolean, false, 'the caller item is never mutated');
+		assert.equal(newItem.boolean, true);
 		assert.isTrue(changeSpy.calledOnce);
+		assert.strictEqual(changeSpy.firstCall.firstArg.detail.item, item);
+		assert.strictEqual(changeSpy.firstCall.firstArg.detail.newItem, newItem);
 	});
 
 	test('item change does not update valuePath if value is equal to oldValue', () => {

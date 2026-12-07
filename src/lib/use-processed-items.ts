@@ -5,7 +5,7 @@ import { genericSorter } from './generic-sorter';
 import type { Item } from './types';
 import { columnSymbol, type NormalizedColumn } from './use-dom-columns';
 import { useHashState } from './use-hash-state';
-import { indexSymbol } from './utils';
+import { setItemIndex } from './utils';
 
 const sortBy =
 		<T>(valueFn: (item: T) => unknown, descending: boolean | undefined) =>
@@ -34,8 +34,6 @@ const sortBy =
 			);
 		});
 	},
-	assignIndex = (item: Item, index: number) =>
-		Object.assign(item, { [indexSymbol]: index }),
 	unparsed = Symbol('unparsed');
 
 interface FilterState {
@@ -256,15 +254,15 @@ export const useProcessedItems = ({
 			const result: Item[] = [];
 			processedItems.forEach((item) => {
 				if ('items' in item && Array.isArray(item.items)) {
-					assignIndex(item, groupIndex++);
+					setItemIndex(item, groupIndex++);
 					item.items.forEach((groupItem) => {
-						assignIndex(groupItem, index++);
+						setItemIndex(groupItem, index++);
 						result.push(groupItem);
 					});
 					return;
 				}
 
-				assignIndex(item, index++);
+				setItemIndex(item, index++);
 				return result.push(item);
 			}, []);
 			return result;

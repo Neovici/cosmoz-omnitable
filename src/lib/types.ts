@@ -3,7 +3,6 @@ import type {
 	RenderItemParams as GroupedListRowParams,
 } from '../grouped-list/use-cosmoz-grouped-list';
 import type { GroupItem } from '../grouped-list/utils';
-import type { indexSymbol } from './utils';
 
 export type LimitFunction = (a: number, b: number) => number | undefined;
 
@@ -120,15 +119,11 @@ export type Item = object;
 
 export type Items = Item[];
 
-/** Item annotated with its position in the visible data. */
-export interface IndexedItem extends Item {
-	[indexSymbol]: number;
-}
+/** Item as handed to renderers; its visible position is read with `getItemIndex`. */
+export type IndexedItem = Item;
 
-/** Group annotated with its position among the rendered groups. */
-export interface IndexedGroup extends GroupItem<IndexedItem> {
-	[indexSymbol]: number;
-}
+/** Group as handed to renderers; its position among groups is `getItemIndex`. */
+export type IndexedGroup = GroupItem<Item>;
 
 export interface ItemRenderData {
 	item: Item;
@@ -156,7 +151,7 @@ export interface ItemRenderParams extends GroupedListRowParams {
 	miniColumns: Column[];
 	onItemClick: (event: Event) => void;
 	onCheckboxChange: (event: Event) => void;
-	onItemChange: (column: Column, item: Item) => (value: unknown) => void;
+	onItemChange: (column: Column, item: Item) => (value: unknown) => Item;
 	rowPartFn?: (item: Item, index: number) => string | undefined;
 	groupOnColumn?: Column;
 	dataIsValid: boolean;
