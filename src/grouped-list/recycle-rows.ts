@@ -31,6 +31,19 @@ import './cosmoz-grouped-list-row';
 
 export type { RecycleRowsParams } from './recycle-rows-model';
 
+/**
+ * The H2 anchor: the `HeightCache` identity of the row under the window
+ * threshold plus its content-coordinate top. Identity, not index — a fold
+ * above the window remaps index→position and an index anchor would chase
+ * another row (measured: a 320px slide); not ref either, or an immutable
+ * refresh would drop the anchor exactly when the model shifts under it.
+ */
+interface Anchor {
+	key: PropertyKey;
+	index: number;
+	top: number;
+}
+
 class RecycleRowsDirective extends AsyncDirective {
 	private items: readonly Flat[] = [];
 	private renderRow!: RenderRowFn;
@@ -89,14 +102,15 @@ class RecycleRowsDirective extends AsyncDirective {
 
 		const items = params.items ?? [];
 		if (items !== this.items) {
-			// H2: the anchor keeps its viewport position across a model rebuild.
-			const anchorIndex = this.metrics.indexAt(this.scrollPos()),
-				anchorTop = this.metrics.prefix(anchorIndex);
+			// H2: the anchor identity keeps its viewport position across a
+			// model rebuild. Captured before the swap, re-applied after the
+			// last height-model change of this update.
+			const anchor = this.anchorAt();
 			this.items = items;
 			this.cache.rebuild(items);
 			this.pruneCounts(items);
 			this.rebuildModel();
-			this.applyReanchor(anchorIndex, anchorTop);
+			this.applyReanchor(anchor);
 		}
 		if (!this.ensureReady()) {
 			this.scheduleFrame();
@@ -212,37 +226,76 @@ class RecycleRowsDirective extends AsyncDirective {
 			if (!this.ensureReady()) {
 				return;
 			}
-			const anchorIndex = this.metrics.indexAt(this.scrollPos()),
-				anchorTop = this.metrics.prefix(anchorIndex);
+			const anchor = this.anchorAt();
 			this.measureActive();
 			this.refitEstimates();
-			this.applyReanchor(anchorIndex, anchorTop);
+			this.applyReanchor(anchor);
 			this.resizePool();
 			this.sync(true);
 		});
 	}
 
 	/**
-	 * H2: hold the anchor row's viewport position across a height-model change.
-	 * No anchor, no compensation: when the change re-prices the rows under an
-	 * external scroll (first calibration), pixels stay the source of truth.
+	 * The anchor of the current model: the identity under the window
+	 * threshold, `undefined` past the end (nothing there to hold).
 	 */
-	private applyReanchor(anchorIndex: number, anchorTop: number): void {
-		if (!this.isBound(anchorIndex)) {
+	private anchorAt(): Anchor | undefined {
+		const index = this.metrics.indexAt(this.scrollPos());
+		if (index >= this.items.length) {
+			return undefined;
+		}
+		const item = this.items[index];
+		return {
+			key: cacheKey(item),
+			index,
+			top: this.metrics.prefix(index),
+		};
+	}
+
+	/**
+	 * H2: hold the anchor row's viewport position across a height-model
+	 * change. No anchor, no compensation: when the change re-prices the rows
+	 * under an external scroll (first calibration), pixels stay the source of
+	 * truth.
+	 */
+	private applyReanchor(anchor: Anchor | undefined): void {
+		if (anchor === undefined || !this.isBound(anchor)) {
+			return;
+		}
+		const index = this.indexOfAnchor(anchor);
+		if (index < 0) {
+			// The anchor left the model — nothing left to hold on to.
 			return;
 		}
 		const delta = reanchorDelta(
-			{ prefix: () => anchorTop },
+			{ prefix: () => anchor.top },
 			this.metrics,
-			anchorIndex,
+			index,
 		);
 		if (delta !== 0) {
 			this.setScroll(this.scrollPos() + delta);
 		}
 	}
 
-	private isBound(index: number): boolean {
-		return this.bindings.some((binding) => binding?.index === index);
+	/**
+	 * The anchor's index in the current model — resolved per model, never
+	 * carried over: only a slot still holding the anchor's key is its slot.
+	 */
+	private indexOfAnchor(anchor: Anchor): number {
+		if (
+			anchor.index < this.items.length &&
+			cacheKey(this.items[anchor.index]) === anchor.key
+		) {
+			return anchor.index;
+		}
+		return this.items.findIndex((item) => cacheKey(item) === anchor.key);
+	}
+
+	private isBound(anchor: Anchor): boolean {
+		return this.bindings.some(
+			(binding) =>
+				binding !== undefined && cacheKey(binding.item) === anchor.key,
+		);
 	}
 
 	/**

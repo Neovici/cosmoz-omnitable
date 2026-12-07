@@ -5,14 +5,20 @@ import { render } from 'lit-html';
 import { ignoreResizeObserverLoopErrors } from './helpers/utils';
 
 import '../src/grouped-list/cosmoz-grouped-list-row';
+import { DerivedStateStore } from '../src/grouped-list/derived-state';
 import '../src/grouped-list/index';
 import { recycleRows } from '../src/grouped-list/recycle-rows';
 import { renderCosmozGroupedList } from '../src/grouped-list/use-cosmoz-grouped-list';
+import { prepareData } from '../src/grouped-list/utils';
 
 interface RowItem {
 	id: number | string;
 	label: string;
 	[key: string]: unknown;
+}
+
+interface GroupRowItem extends RowItem {
+	items: RowItem[];
 }
 
 interface RowEl extends HTMLElement {
@@ -351,6 +357,95 @@ suite('recycleRows', () => {
 				rowsOf(outer).map((r) => r.item?.label),
 				[items[3].label, items[0].label, items[1].label, items[2].label],
 				'the moved row kept its binding',
+			);
+		});
+	});
+
+	suite('anchoring (H2)', () => {
+		test('a group fold above the window pins the row under the threshold', async () => {
+			// Real fold machinery — `DerivedStateStore` + `prepareData`, the
+			// exact pipeline `toggleFold` drives — rendered through the
+			// directive with a wide overscan: an uncompensated fold recycles
+			// the threshold row out of the pool otherwise, and the bug must
+			// measure as drift, not as a missing row.
+			const kids = (prefix: string, count: number): RowItem[] =>
+					Array.from({ length: count }, (_, id) => ({
+						id: `${prefix}${id}`,
+						label: `${prefix} ${id}`,
+					})),
+				foldTarget: GroupRowItem = {
+					id: 'gA',
+					label: 'group A',
+					items: kids('a', 8),
+				},
+				below: GroupRowItem = {
+					id: 'gB',
+					label: 'group B',
+					items: kids('b', 400),
+				},
+				data = [foldTarget, below],
+				store = new DerivedStateStore(),
+				isFolded = (group: RowItem) => store.isFolded(group),
+				flat = () => prepareData(data, false, isFolded)!,
+				outer = await fixture<HTMLElement>(html`<div></div>`),
+				draw = () =>
+					render(
+						html`<div id="scroll" style="height:200px;overflow:auto">
+							<div style="position:relative;display:flex;flex-direction:column">
+								${recycleRows({
+									items: flat(),
+									renderRow: buildRow,
+									overscan: 16,
+								})}
+							</div>
+						</div>`,
+						outer,
+					),
+				scroller = () => outer.querySelector<HTMLElement>('#scroll')!;
+
+			store.setItems(data);
+			draw();
+			await waitUntil(() => rowsOf(outer).length > 0);
+			await nextFrame();
+			await nextFrame();
+			scroller().scrollTop = 800;
+			await nextFrame();
+			await nextFrame();
+
+			// flat index 20 — the row spanning the 800px threshold (20 x 40px
+			// rows above it) and the identity H2 must hold in place.
+			const anchor = below.items[10],
+				rowOfAnchor = () => rowsOf(outer).find((row) => row.item === anchor);
+			await waitUntil(() => rowOfAnchor() !== undefined);
+			await nextFrame();
+			const topOf = () => rowOfAnchor()!.getBoundingClientRect().top,
+				beforeFold = topOf();
+
+			// The fold drops 8 x 40px above the anchor: an index anchor lets
+			// the row inheriting its slot slide the view 320px instead.
+			store.toggle(store.keyOf(foldTarget), 'folded', true);
+			draw();
+			await nextFrame();
+			await nextFrame();
+			await nextFrame();
+			const beforeUnfold = topOf();
+			assert.closeTo(
+				beforeUnfold - beforeFold,
+				0,
+				0.5,
+				'folding the group above the window moves the threshold row 0 px',
+			);
+
+			store.toggle(store.keyOf(foldTarget), 'folded', false);
+			draw();
+			await nextFrame();
+			await nextFrame();
+			await nextFrame();
+			assert.closeTo(
+				topOf() - beforeUnfold,
+				0,
+				0.5,
+				'unfolding it back moves the threshold row 0 px',
 			);
 		});
 	});
