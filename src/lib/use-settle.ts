@@ -4,8 +4,10 @@ import { useEffect, useRef, useState } from '@pionjs/pion';
  * Leading + trailing settle for the resize-driven column sets (A8). The first
  * change of a quiet stretch applies in its own render — a single width change
  * is never deferred — while a burst applies once, `delay` ms after its last
- * change: the column set lands at the end of a drag, never under it. Equal
- * values settle nothing, so the settled identity only moves with the set.
+ * change: the column set lands at the end of a drag, never under it. Applies
+ * carry a `delay` floor between them, so a trailing edge and the next leading
+ * edge can never pair inside one window. Equal values settle nothing, so the
+ * settled identity only moves with the set.
  */
 export const useSettle = <T>(
 	value: T,
@@ -16,31 +18,40 @@ export const useSettle = <T>(
 			value,
 			settled: value,
 			lastChange: 0,
+			lastApply: Number.NEGATIVE_INFINITY,
 			timer: 0,
 		}),
 		state = live.current!,
 		// The trailing edge lives outside the render; this only wakes the hook.
-		[, tick] = useState(0);
+		[, tick] = useState(0),
+		// The one apply channel — the settled identity only moves here.
+		apply = () => {
+			state.timer = 0;
+			if (equal(state.settled, state.value)) {
+				return;
+			}
+			state.lastApply = performance.now();
+			state.settled = state.value;
+			tick((n) => n + 1);
+		};
 
 	// Change detection is render-bound: equal values are not changes, so a
-	// width storm settles once instead of once per re-render.
+	// width storm settles once instead of once per re-render. The due time is
+	// the leading edge of a quiet stretch or the trailing edge of a burst,
+	// floored at `delay` after the previous apply.
 	if (!equal(state.value, value)) {
 		const now = performance.now(),
-			quiet = now - state.lastChange > delay;
+			quiet = now - state.lastChange > delay,
+			due = Math.max(quiet ? now : now + delay, state.lastApply + delay);
 		state.value = value;
 		state.lastChange = now;
-		if (delay <= 0 || quiet) {
+		clearTimeout(state.timer);
+		if (delay <= 0 || due <= now) {
+			state.lastApply = now;
 			state.settled = value;
-		}
-		if (delay > 0) {
-			clearTimeout(state.timer);
-			state.timer = window.setTimeout(() => {
-				state.timer = 0;
-				if (!equal(state.settled, state.value)) {
-					state.settled = state.value;
-					tick((n) => n + 1);
-				}
-			}, delay);
+			state.timer = 0;
+		} else {
+			state.timer = window.setTimeout(apply, due - now);
 		}
 	}
 
