@@ -18,7 +18,7 @@ export default {
 			description: {
 				component:
 					'Columns with the `editable` attribute render inputs instead of plain text. ' +
-					'Edits update the item in place and fire a `column-item-changed` event (logged in the Actions panel).',
+					'Edits never move the data item: a `column-item-changed` event carries the old `item` and a changed `newItem` copy (logged in the Actions panel).',
 			},
 		},
 	},
