@@ -56,6 +56,8 @@ interface SelectionLive {
 	liveByKey: Map<ItemKey, Item | GroupItem<Item>> | undefined;
 	/** The data identity `liveByKey` was built for. */
 	liveFor: (Item | GroupItem<Item>)[] | undefined;
+	/** A data universe has been seen — distinguishes "not yet" from "empty". */
+	seenData: boolean;
 }
 
 /** The items a selection op on `item` moves: its children for a group. */
@@ -105,13 +107,16 @@ const liveRefOf = (
 	item: Item | GroupItem<Item>,
 ): Item | GroupItem<Item> | undefined => {
 	const data = live.dataOf ? live.dataOf() : live.data;
-	// A commit issued in the same tick as the first `data` set sees no data
-	// yet (the render carrying it is still queued) — with nothing to gate
-	// against, the captured ref is the best guess and the flatData pass drops
-	// any orphan later.
-	if (data.length === 0) {
+	// A commit issued before the first `data` render sees no universe (the
+	// render carrying it is still queued) — with nothing to gate against, the
+	// captured ref is the best guess and the flatData pass drops any orphan
+	// later. Once a universe has been seen, an empty `data` is a REAL empty
+	// universe: the commit is gated like any other and abandoned — the
+	// fallback must not mint dead keys over it.
+	if (!Array.isArray(data) || (data.length === 0 && !live.seenData)) {
 		return item;
 	}
+	live.seenData = true;
 	if (live.liveByKey === undefined || live.liveFor !== data) {
 		const [refs, byKey] = liveKeyMap(live, data);
 		live.liveRefs = refs;
@@ -243,6 +248,7 @@ export const useSelectedItems = ({
 				liveRefs: undefined,
 				liveByKey: undefined,
 				liveFor: undefined,
+				seenData: false,
 			}),
 			[],
 		);
@@ -255,6 +261,9 @@ export const useSelectedItems = ({
 	}
 	live.selectedItems = selectedItems;
 	live.data = data;
+	// `data` is unset before the host's first `.data` set — the param type's
+	// promise breaks there and only `Array.isArray` narrows it back.
+	live.seenData = live.seenData || (Array.isArray(data) && data.length > 0);
 	live.flatData = flatData;
 	live.compareItemsFn = compareItemsFn;
 	live.keyOf = keyOf;
@@ -317,7 +326,14 @@ export const useSelectedItems = ({
 		 * Removes an item/group from the list of selected items.
 		 */
 		deselect = useCallback((item: Item | GroupItem<Item>) => {
-			const items = membersOf(item),
+			// Key → ref at call (A5.2/A9.3), same resolution as `select`: a
+			// commit from the frozen row lands on the live item — a dead ref
+			// must not silently no-op on it — and a dead key is abandoned.
+			const target = liveRefOf(live, item);
+			if (target === undefined) {
+				return;
+			}
+			const items = membersOf(target),
 				selection = live.selectedItems;
 			if (selection === All) {
 				live.pending.push(flipAllChange('selected'));
@@ -338,9 +354,13 @@ export const useSelectedItems = ({
 			live.lastSelection = item;
 		}, []),
 		selectOnly = useCallback((item: Item | GroupItem<Item>) => {
+			const target = liveRefOf(live, item);
+			if (target === undefined) {
+				return;
+			}
 			// the drop is O(previous selection) — the flip, never a key diff (V2)
 			live.pending.push(flipAllChange('selected'));
-			setSelectedItems(membersOf(item).slice());
+			setSelectedItems(membersOf(target).slice());
 			live.lastSelection = item;
 		}, []),
 		/**
