@@ -936,6 +936,9 @@ class RecycleRowsDirective extends AsyncDirective {
 		if (row.style.visibility !== visibility) {
 			row.style.visibility = visibility;
 		}
+		// `aria-hidden` rides on EVERY parked row — defense-in-depth for older
+		// ATs on top of `inert` + `visibility` (Q2f), never by itself. Not
+		// optional here; the spec prose saying "optional" is the stale side.
 		if (row.hasAttribute('aria-hidden') !== parked) {
 			row.toggleAttribute('aria-hidden', parked);
 		}
