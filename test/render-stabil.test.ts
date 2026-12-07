@@ -47,6 +47,7 @@ interface ItemRowEl extends HTMLElement {
 interface OmnitableEl extends HTMLElement {
 	data: RowItem[];
 	setSortOn(name?: string): void;
+	rowPartFn?: (item: RowItem, index: number) => string | undefined;
 }
 
 interface ClickDetail {
@@ -459,5 +460,37 @@ suite('stable row rendering', () => {
 		);
 		assert.include(outer.textContent!, 'B row 0', 'rows show the new renderer');
 		assert.equal(rendererA.callCount, 0, 'the old renderer is not invoked');
+	});
+
+	test('rowPartFn-change-restamps-parts', async () => {
+		// `rowPartFn` stamps the row's `part` string and is read live at
+		// render: without the wrapper dependency (or a `.rev` channel) a
+		// runtime identity change left every mounted row wearing the old part.
+		const omnitable = await mountOmnitable([
+				{ id: 1, name: 'a' },
+				{ id: 2, name: 'b' },
+			]),
+			parts = (): (string | null)[] =>
+				itemRowsOf(omnitable).map((row) => row.getAttribute('part')),
+			rowsBefore = itemRowsOf(omnitable);
+
+		omnitable.rowPartFn = () => 'part-a';
+		await frames();
+		assert.isTrue(
+			parts().every((part) => (part ?? '').includes('part-a')),
+			'a runtime rowPartFn change re-stamps the mounted rows',
+		);
+
+		omnitable.rowPartFn = () => 'part-b';
+		await frames();
+		assert.isTrue(
+			parts().every((part) => (part ?? '').includes('part-b')),
+			'and every following change does',
+		);
+		assert.deepEqual(
+			itemRowsOf(omnitable),
+			rowsBefore,
+			'same row elements — re-stamping is a re-render, never a rebuild',
+		);
 	});
 });
