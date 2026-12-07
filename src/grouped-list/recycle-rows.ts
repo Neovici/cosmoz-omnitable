@@ -149,7 +149,12 @@ class RecycleRowsDirective extends AsyncDirective {
 	private heights: number[] = [];
 	/** Running measured average per item kind — the estimate at cache miss. */
 	private averages = new Map<string, { sum: number; count: number }>();
-	private counted = new Map<PropertyKey, { kind: string; height: number }>();
+	private counted = new Map<
+		PropertyKey,
+		{ kind: string; height: number; frame: number }
+	>();
+	/** The frame whose flush is under way — the calibration stamp's clock. */
+	private frameSeq = 0;
 
 	private scroller: HTMLElement | undefined;
 	private windowScroll = false;
@@ -371,12 +376,8 @@ class RecycleRowsDirective extends AsyncDirective {
 			if (!this.ensureReady()) {
 				return;
 			}
-			// H2 first-calibration exemption, latched BEFORE the pass: while the
-			// row under the threshold has never been measured the geometry is
-			// provisional and an external scroll stays pixel-true — a row
-			// measured in this very flush does not lift the exemption.
-			const before = this.anchorAt(),
-				anchorMeasured = before !== undefined && this.counted.has(before.key);
+			// Every flush is its own frame for the calibration stamp below.
+			this.frameSeq += 1;
 			this.flushMeasures();
 			// Captured AFTER the flush: N6 self-compensation already held the
 			// on-screen rows, and an anchor kept over its deltas moved the
@@ -384,12 +385,28 @@ class RecycleRowsDirective extends AsyncDirective {
 			// What is left to hold here is the estimate re-pricing.
 			const anchor = this.anchorAt();
 			this.refitEstimates();
-			if (anchorMeasured) {
+			// H2 first-calibration exemption, checked on the anchor CURRENT at
+			// apply time: an N6 setScroll can carry the window threshold into
+			// another row mid-flush, and holding an anchor that has never been
+			// measured — or one measured in this very flush — moves the scroll
+			// under provisional geometry where an external scroll must stay
+			// pixel-true (review #1276's identity-change edge).
+			if (anchor !== undefined && this.measuredEarlier(anchor.key)) {
 				this.applyReanchor(anchor);
 			}
 			this.resizePool();
 			this.sync();
 		});
+	}
+
+	/**
+	 * A key counts as calibrated only when its measurement predates the frame
+	 * under way — a row measured in this very flush does not lift the
+	 * exemption, and neither does one the threshold landed on mid-flush.
+	 */
+	private measuredEarlier(key: PropertyKey): boolean {
+		const seen = this.counted.get(key);
+		return seen !== undefined && seen.frame < this.frameSeq;
 	}
 
 	/**
@@ -602,7 +619,7 @@ class RecycleRowsDirective extends AsyncDirective {
 		} else {
 			stat.sum += height - seen.height;
 		}
-		this.counted.set(key, { kind, height });
+		this.counted.set(key, { kind, height, frame: this.frameSeq });
 		this.averages.set(kind, stat);
 		if (Math.abs(stat.sum / stat.count - before) >= REFIT_MIN_DELTA) {
 			this.estimatesMoved = true;
