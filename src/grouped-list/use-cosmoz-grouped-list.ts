@@ -102,6 +102,14 @@ const useCosmozGroupedList = (host: UseCosmozGroupedListHost) => {
 				for (const row of host.querySelectorAll<RevRow>(
 					'cosmoz-grouped-list-row',
 				)) {
+					// a nested list renders its rows in this light DOM (gotcha #2) —
+					// only rows of THIS list may bump
+					if (
+						row.closest<UseCosmozGroupedListHost>('cosmoz-grouped-list') !==
+						host
+					) {
+						continue;
+					}
 					const item = row.item;
 					if (item != null && changeTargets(item, keyOf, change)) {
 						row.rev = change;

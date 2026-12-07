@@ -333,6 +333,61 @@ suite('stable row rendering', () => {
 		);
 	});
 
+	test('invalidation-scopes-to-current-list', async () => {
+		const inner: RowItem[] = Array.from({ length: 3 }, (_, id) => ({
+				id,
+				name: `inner ${id}`,
+			})),
+			items = Array.from({ length: 20 }, (_, id) => ({
+				id,
+				name: `row ${id}`,
+			})),
+			renders = renderCounter(),
+			{ outer, list } = await mountList(items, (item) => {
+				renders.count(item);
+				return html`<div class="content" style="height: 120px">
+					${item.name}
+					${
+						item.id === 0
+							? html`<cosmoz-grouped-list
+									.data=${inner}
+									.renderItem=${(innerItem: RowItem) =>
+										html`<div class="content" style="height: 20px">
+											${innerItem.name}
+										</div>`}
+								></cosmoz-grouped-list>`
+							: ''
+					}
+				</div>`;
+			}),
+			// a nested list renders its rows in this list's light DOM (gotcha #2)
+			nested = () => rowsOf(outer).filter((row) => inner.includes(row.item)),
+			mounted = () => rowsOf(outer).filter((row) => !inner.includes(row.item));
+
+		await waitUntil(() => nested().length > 0 && mounted().length > 1);
+		const nestedRevs = nested().map((row) => row.rev);
+
+		renders.reset();
+		list.selectAll();
+		await frames();
+
+		assert.equal(
+			renders.total(),
+			mounted().length,
+			'only this list re-renders its own rows',
+		);
+		mounted().forEach((row) =>
+			assert.equal(renders.of(row.item), 1, 'each of its rows renders once'),
+		);
+		nested().forEach((row, i) =>
+			assert.strictEqual(
+				row.rev,
+				nestedRevs[i],
+				'a nested row keeps its rev — foreign changes never bump it',
+			),
+		);
+	});
+
 	test('render-item-identity-rerenders-mounted-rows-once', async () => {
 		const items = Array.from({ length: 20 }, (_, id) => ({
 				id,
