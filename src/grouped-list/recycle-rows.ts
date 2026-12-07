@@ -57,6 +57,8 @@ class RecycleRowsDirective extends AsyncDirective {
 	private rows: PoolRow[] = [];
 	private bindings: (SlotBinding | undefined)[] = [];
 	private placed: number[] = [];
+	/** High-water pool budget (spec §2.2/§9) — only ever grows. */
+	private budget = 0;
 
 	private cache!: HeightCache<Flat>;
 	private metrics!: Fenwick;
@@ -371,10 +373,14 @@ class RecycleRowsDirective extends AsyncDirective {
 
 	/**
 	 * Pool size = visible rows (worst-case `MIN_ROW_HEIGHT`) + 2×overscan + one
-	 * reserve. Grows on data/viewport change only — never while scrolling.
+	 * reserve; never grown or shrunk while scrolling. The budget is a
+	 * high-water mark (spec §2.2/§9) — a viewport shrink-back keeps the rows
+	 * and their cached pairings — while the fill stays `min(budget, items)`:
+	 * row count still tracks a shrinking dataset.
 	 */
 	private resizePool(): void {
-		const target = Math.min(this.capacity(), this.items.length),
+		this.budget = Math.max(this.budget, this.capacity());
+		const target = Math.min(this.budget, this.items.length),
 			into = this.insertTarget();
 		if (target > 0 && this.spacer === undefined) {
 			const spacer = document.createElement('div');

@@ -243,4 +243,42 @@ suite('recycleRows pool mutations', () => {
 			'an identical quadruple reassignment renders nothing',
 		);
 	});
+
+	suite('capacity', () => {
+		test('a forced growth survives the shrink back', async () => {
+			const route = await poolRoute(5000),
+				initial = rowsOf(route.host).length;
+			route.scroller.style.height = '600px';
+			window.dispatchEvent(new Event('resize'));
+			await nextFrame();
+			await nextFrame();
+			const grown = rowsOf(route.host).length;
+			assert.isAbove(grown, initial, 'the enlarged container grew the pool');
+
+			route.scroller.style.height = '200px';
+			window.dispatchEvent(new Event('resize'));
+			await nextFrame();
+			await nextFrame();
+			assert.lengthOf(
+				rowsOf(route.host),
+				grown,
+				'capacity is a high-water mark — the pool never shrinks',
+			);
+
+			route.buildRow.resetHistory();
+			for (let step = 0; step < 5; step += 1) {
+				route.scroller.scrollTop += ROW_H;
+				await nextFrame();
+			}
+			for (let step = 0; step < 5; step += 1) {
+				route.scroller.scrollTop -= ROW_H;
+				await nextFrame();
+			}
+			assert.equal(
+				route.buildRow.callCount,
+				0,
+				'the kept rows keep their cached pairings',
+			);
+		});
+	});
 });
