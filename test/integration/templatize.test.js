@@ -1,13 +1,17 @@
 import { expect, html, nextFrame } from '@open-wc/testing';
 
 import { flush as polymerFlush } from '@polymer/polymer/lib/utils/flush';
-import { setupOmnitableFixture } from '../helpers/utils';
+import {
+	ignoreResizeObserverLoopErrors,
+	setupOmnitableFixture,
+} from '../helpers/utils';
 
 import '../../src/cosmoz-omnitable.js';
 import { columnSymbol } from '../../src/lib/use-dom-columns';
 import '../helpers/fixtures/basic-column.js';
 
 suite('Basic omnitable functionality', () => {
+	ignoreResizeObserverLoopErrors(setup, teardown);
 	let omnitable;
 
 	setup(async () => {
