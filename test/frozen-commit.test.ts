@@ -199,7 +199,7 @@ suite('frozen-row commits land on live items (S4.c)', () => {
 		);
 	}).timeout(30000);
 
-	test('a deselect or selectOnly on a dead key is abandoned (0 orfani)', async () => {
+	test('a deselect or selectOnly on a dead key is abandoned (0 orphans)', async () => {
 		const v1 = makeItems(30, 'v1'),
 			list = await listFixture(v1),
 			{ row, input } = rowParts(list, 5);
