@@ -42,9 +42,10 @@ interface SelectionLive {
 	data: (Item | GroupItem<Item>)[];
 	flatData: (Item | GroupItem<Item>)[] | undefined;
 	compareItemsFn: <T>(a: T, b: T) => boolean;
+	keyOf: ItemKeyFn;
 	lastSelection: Item | GroupItem<Item> | undefined;
-	/** Marks selectAll/deselectAll commits so their diff stays O(1). */
-	block: boolean;
+	/** The tick's commit changes (A5.1); each carries only the keys it moved. */
+	pending: StateChange[];
 	/** Fresh identity per committed selection change (A5.1). */
 	change: StateChange | undefined;
 }
@@ -54,15 +55,33 @@ const membersOf = (item: Item | GroupItem<Item>): Item[] =>
 	isGroup(item) && item.items ? item.items : [item];
 
 /**
- * Key diff of a committed selection change (A9.2). `All` on either side and the
- * block ops stay O(1) flips; identity churn without semantic change (the pruning
- * pass) produces no change.
+ * One commit's change (A9.2), keyed by the members it moves — O(delta), never
+ * a scan of the selection.
+ */
+const membersChange = (
+	keyOf: ItemKeyFn,
+	added: Item[],
+	removed: Item[],
+): StateChange => {
+	const addedKeys = added.map(keyOf),
+		removedKeys = removed.map(keyOf);
+	return {
+		flag: 'selected',
+		added: addedKeys,
+		removed: removedKeys,
+		all: new Set<ItemKey>([...addedKeys, ...removedKeys]),
+	};
+};
+
+/**
+ * Key diff of a write no commit handler owns (A9.2): the `selectedItems`
+ * setter and the pruning pass. `All` on either side stays an O(1) flip;
+ * identity churn without semantic change produces no change.
  */
 const selectionChangeOf = (
 	prev: TSelection<Item>,
 	next: TSelection<Item>,
 	keyOf: ItemKeyFn,
-	block: boolean,
 ): StateChange | undefined => {
 	if (prev === next) {
 		return undefined;
@@ -77,15 +96,50 @@ const selectionChangeOf = (
 	if (added.length === 0 && removed.length === 0) {
 		return undefined;
 	}
-	if (block) {
-		return flipAllChange('selected');
-	}
 	return {
 		flag: 'selected',
 		added,
 		removed,
 		all: new Set<ItemKey>([...added, ...removed]),
 	};
+};
+
+/**
+ * The change of one committed transition (A5.1): the tick's commit keys
+ * coalesce into one change. A jump the keys cannot account for is a foreign
+ * write folded into the tick — the array diff then covers the transition whole.
+ */
+const commitChangeOf = (
+	live: SelectionLive,
+	next: TSelection<Item>,
+	keyOf: ItemKeyFn,
+): StateChange | undefined => {
+	const { pending, selectedItems: prev } = live;
+	if (pending.length === 0) {
+		return selectionChangeOf(prev, next, keyOf);
+	}
+	const added: ItemKey[] = [],
+		removed: ItemKey[] = [],
+		all = new Set<ItemKey>();
+	for (const change of pending) {
+		if (change.allItems) {
+			// a block commit covers any coalesced write — O(1), no keys
+			return change;
+		}
+		for (const key of change.added) {
+			added.push(key);
+			all.add(key);
+		}
+		for (const key of change.removed) {
+			removed.push(key);
+			all.add(key);
+		}
+	}
+	return Array.isArray(prev) &&
+		Array.isArray(next) &&
+		added.length - removed.length === next.length - prev.length
+		? { flag: 'selected', added, removed, all }
+		: selectionChangeOf(prev, next, keyOf);
 };
 
 export const useSelectedItems = ({
@@ -106,28 +160,25 @@ export const useSelectedItems = ({
 				data,
 				flatData,
 				compareItemsFn,
+				keyOf,
 				lastSelection: undefined,
-				block: false,
+				pending: [],
 				change: undefined,
 			}),
 			[],
 		);
 
-	// Render-bound diff: commits land before the render, so several writes in
-	// one tick coalesce into one change over the committed values.
+	// Render-bound: commits land before the render, so several writes in one
+	// tick coalesce into one change over the committed values.
 	if (live.selectedItems !== selectedItems) {
-		live.change = selectionChangeOf(
-			live.selectedItems,
-			selectedItems,
-			keyOf,
-			live.block,
-		);
-		live.block = false;
+		live.change = commitChangeOf(live, selectedItems, keyOf);
+		live.pending = [];
 	}
 	live.selectedItems = selectedItems;
 	live.data = data;
 	live.flatData = flatData;
 	live.compareItemsFn = compareItemsFn;
+	live.keyOf = keyOf;
 
 	/**
 	 * Check if item is selected.
@@ -157,7 +208,14 @@ export const useSelectedItems = ({
 		 * Add an item/group to the list of selected items.
 		 */
 		select = useCallback((item: Item | GroupItem<Item>) => {
-			const items = membersOf(item);
+			const items = membersOf(item),
+				selection = live.selectedItems;
+			if (selection !== All) {
+				const fresh = items.filter((i: Item) => !selection.includes(i));
+				if (fresh.length > 0) {
+					live.pending.push(membersChange(live.keyOf, fresh, []));
+				}
+			}
 			setSelectedItems((selection) => {
 				if (selection === All) {
 					return selection;
@@ -173,7 +231,16 @@ export const useSelectedItems = ({
 		 * Removes an item/group from the list of selected items.
 		 */
 		deselect = useCallback((item: Item | GroupItem<Item>) => {
-			const items = membersOf(item);
+			const items = membersOf(item),
+				selection = live.selectedItems;
+			if (selection === All) {
+				live.pending.push(flipAllChange('selected'));
+			} else {
+				const dropped = items.filter((i: Item) => selection.includes(i));
+				if (dropped.length > 0) {
+					live.pending.push(membersChange(live.keyOf, [], dropped));
+				}
+			}
 			setSelectedItems((selection) => {
 				if (selection === All) {
 					return (live.flatData ?? [])
@@ -185,6 +252,8 @@ export const useSelectedItems = ({
 			live.lastSelection = item;
 		}, []),
 		selectOnly = useCallback((item: Item | GroupItem<Item>) => {
+			// the drop is O(previous selection) — the flip, never a key diff (V2)
+			live.pending.push(flipAllChange('selected'));
 			setSelectedItems(membersOf(item).slice());
 			live.lastSelection = item;
 		}, []),
@@ -192,7 +261,7 @@ export const useSelectedItems = ({
 		 * Select all items.
 		 */
 		selectAll = useCallback(() => {
-			live.block = true;
+			live.pending.push(flipAllChange('selected'));
 			setSelectedItems(live.data.flatMap((item) => membersOf(item)));
 			live.lastSelection = undefined;
 		}, []),
@@ -200,7 +269,10 @@ export const useSelectedItems = ({
 		 * Deselect all selected items.
 		 */
 		deselectAll = useCallback(() => {
-			live.block = true;
+			const selection = live.selectedItems;
+			if (selection === All || selection.length > 0) {
+				live.pending.push(flipAllChange('selected'));
+			}
 			setSelectedItems([]);
 			live.lastSelection = undefined;
 		}, []),
