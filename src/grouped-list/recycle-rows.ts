@@ -49,10 +49,10 @@ interface MetricsHost extends HTMLElement {
 }
 
 /**
- * A per-kind average must move this many px before unmeasured rows are
- * re-priced; sub-pixel drift is invisible and not worth an O(items) refit.
+ * Microtasks to drain before the H5 forced measurement: pion commits each
+ * render through its own read→write→write chain (~3 hops per nested render).
  */
-const REFIT_MIN_DELTA = 0.5;
+const SYNC_MEASURE_MICROTASKS = 6;
 
 /**
  * The H2 anchor: the `HeightCache` identity of the row under the window
@@ -125,10 +125,10 @@ class RecycleRowsDirective extends AsyncDirective {
 	/** The row holding `document.activeElement` (R2.c); -1 when none. */
 	private pinnedSlot = -1;
 
+	private measureMode: 'ro' | 'sync' = 'ro';
 	private ro: ResizeObserver | undefined;
 	private pendingMeasures: PendingMeasure[] = [];
-	/** Set when a per-kind average moves enough to re-price unmeasured rows. */
-	private estimatesMoved = false;
+	private syncMeasureQueued = false;
 	private readonly poolMetrics: PoolMetrics = {
 		collected: 0,
 		applied: 0,
@@ -161,15 +161,11 @@ class RecycleRowsDirective extends AsyncDirective {
 			this.install(part);
 		}
 		this.renderRow = params.renderRow;
+		this.measureMode = params.measure ?? 'ro';
 		// R2.e: at least one row of runway on both sides — without the top one
 		// Shift+Tab escapes at the first visible row (measured).
 		this.overscan = Math.max(1, params.overscan ?? 5);
-		const estimatedRowHeight = params.estimatedRowHeight ?? 48;
-		if (estimatedRowHeight !== this.estimatedRowHeight) {
-			// A new default re-prices every unmeasured row.
-			this.estimatesMoved = true;
-		}
-		this.estimatedRowHeight = estimatedRowHeight;
+		this.estimatedRowHeight = params.estimatedRowHeight ?? 48;
 
 		const items = params.items ?? [];
 		if (items !== this.items) {
@@ -188,7 +184,10 @@ class RecycleRowsDirective extends AsyncDirective {
 			return noChange;
 		}
 		this.resizePool();
-		this.sync();
+		this.sync(true);
+		if (this.measureMode === 'sync') {
+			this.queueSyncMeasure();
+		}
 		this.scheduleFrame();
 		return noChange;
 	}
@@ -310,7 +309,7 @@ class RecycleRowsDirective extends AsyncDirective {
 			) {
 				return;
 			}
-			this.sync();
+			this.sync(true);
 		});
 	};
 
@@ -339,7 +338,7 @@ class RecycleRowsDirective extends AsyncDirective {
 				this.applyReanchor(anchor);
 			}
 			this.resizePool();
-			this.sync();
+			this.sync(true);
 		});
 	}
 
@@ -485,12 +484,67 @@ class RecycleRowsDirective extends AsyncDirective {
 		this.poolMetrics.measuredIndexes.add(index);
 	}
 
+	/**
+	 * H5 `measure="sync"`: the forced pass runs in the microtask drain right
+	 * after the commit — past pion's read→write→write chain, where the rows
+	 * have rendered their new bindings but nothing has painted (0 px
+	 * transient, 0.2 ms / 13 rows measured).
+	 */
+	private queueSyncMeasure(): void {
+		if (this.syncMeasureQueued) {
+			return;
+		}
+		this.syncMeasureQueued = true;
+		let hops = SYNC_MEASURE_MICROTASKS;
+		const drain = (): void => {
+			if (hops > 0) {
+				hops -= 1;
+				queueMicrotask(drain);
+				return;
+			}
+			this.syncMeasureQueued = false;
+			if (!this.ready || this.measureMode !== 'sync') {
+				return;
+			}
+			const anchor = this.anchorAt();
+			this.measureActive();
+			this.refitEstimates();
+			// H2: re-applied after the LAST model change — compensating only
+			// before the forced measure still leaves the anchor adrift (52 px).
+			this.applyReanchor(anchor);
+			this.sync(true);
+		};
+		queueMicrotask(drain);
+	}
+
+	/** Forced synchronous measurement of the bound rows (reads batched first). */
+	private measureActive(): void {
+		const measures: {
+			item: Flat;
+			index: number;
+			height: number;
+		}[] = [];
+		for (let slot = 0; slot < this.rows.length; slot += 1) {
+			const binding = this.bindings[slot];
+			if (binding === undefined) {
+				continue;
+			}
+			const height = this.rows[slot].offsetHeight;
+			if (height <= 0) {
+				continue;
+			}
+			measures.push({ item: binding.item, index: binding.index, height });
+		}
+		for (const measure of measures) {
+			this.applyMeasure(measure.item, measure.index, measure.height);
+		}
+	}
+
 	private countMeasurement(item: Flat, height: number): void {
 		const key = cacheKey(item),
 			kind = kindOf(item),
 			seen = this.counted.get(key),
-			stat = this.averages.get(kind) ?? { sum: 0, count: 0 },
-			before = stat.count > 0 ? stat.sum / stat.count : this.estimatedRowHeight;
+			stat = this.averages.get(kind) ?? { sum: 0, count: 0 };
 		if (seen === undefined) {
 			stat.sum += height;
 			stat.count += 1;
@@ -499,23 +553,18 @@ class RecycleRowsDirective extends AsyncDirective {
 		}
 		this.counted.set(key, { kind, height });
 		this.averages.set(kind, stat);
-		if (Math.abs(stat.sum / stat.count - before) >= REFIT_MIN_DELTA) {
-			this.estimatesMoved = true;
-		}
 	}
 
 	/**
 	 * A moved per-kind average re-prices every unmeasured row (H2 re-anchors).
-	 * Amortized off the per-frame path: the frame only checks a flag, the
-	 * O(items) rebuild runs when an average actually moved (review #1273
-	 * problem 6).
 	 */
 	private refitEstimates(): void {
-		if (!this.estimatesMoved) {
-			return;
+		for (let i = 0; i < this.items.length; i += 1) {
+			if (this.cache.get(this.items[i]) !== this.heights[i]) {
+				this.rebuildModel();
+				return;
+			}
 		}
-		this.estimatesMoved = false;
-		this.rebuildModel();
 	}
 
 	private pruneCounts(items: readonly Flat[]): void {
@@ -633,7 +682,8 @@ class RecycleRowsDirective extends AsyncDirective {
 	}
 
 	/**
-	 * Binds the sliding window and re-validates the parked pairings. The
+	 * Binds the sliding window and, on a `full` pass (data change), re-validates
+	 * the parked pairings. The
 	 * window is geometric (R2.e): the visible rows plus `overscan` rows above
 	 * and below — never an estimate-times-viewport count, which would park rows
 	 * the user can see as soon as `estimatedRowHeight` drifts. Slot assignment
@@ -641,7 +691,7 @@ class RecycleRowsDirective extends AsyncDirective {
 	 * pairing across scrolls (Q1e); the only deviations live around the
 	 * focus-pinned row (R2.c).
 	 */
-	private sync(): void {
+	private sync(full: boolean): void {
 		const { items, rows, bindings } = this,
 			count = items.length,
 			pool = rows.length;
@@ -698,23 +748,25 @@ class RecycleRowsDirective extends AsyncDirective {
 		if (pinned >= 0) {
 			claimed.add(pinned);
 		}
-		const natural = new Map<number, number>();
-		for (let i = windowEnd; i < spanEnd; i += 1) {
-			natural.set(i % pool, i);
-		}
-		for (let slot = 0; slot < pool; slot += 1) {
-			if (claimed.has(slot)) {
-				continue;
+		if (full) {
+			const natural = new Map<number, number>();
+			for (let i = windowEnd; i < spanEnd; i += 1) {
+				natural.set(i % pool, i);
 			}
-			const binding = bindings[slot];
-			if (binding !== undefined && this.isLive(binding)) {
-				// Parked pairing survives; re-applied so renderFn/ctx churn
-				// still reaches the row.
-				this.bindSlot(slot, binding.item, binding.index);
-				continue;
+			for (let slot = 0; slot < pool; slot += 1) {
+				if (claimed.has(slot)) {
+					continue;
+				}
+				const binding = bindings[slot];
+				if (binding !== undefined && this.isLive(binding)) {
+					// Parked pairing survives; re-applied so renderFn/ctx churn
+					// still reaches the row.
+					this.bindSlot(slot, binding.item, binding.index);
+					continue;
+				}
+				const at = natural.get(slot);
+				this.bindSlot(slot, at === undefined ? undefined : items[at], at ?? -1);
 			}
-			const at = natural.get(slot);
-			this.bindSlot(slot, at === undefined ? undefined : items[at], at ?? -1);
 		}
 		for (let slot = 0; slot < pool; slot += 1) {
 			this.applyPark(slot, first, windowEnd);
@@ -868,9 +920,6 @@ class RecycleRowsDirective extends AsyncDirective {
 		if (row.style.visibility !== visibility) {
 			row.style.visibility = visibility;
 		}
-		// `aria-hidden` rides on EVERY parked row — defense-in-depth for older
-		// ATs on top of `inert` + `visibility` (Q2f), never by itself. Not
-		// optional here; the spec prose saying "optional" is the stale side.
 		if (row.hasAttribute('aria-hidden') !== parked) {
 			row.toggleAttribute('aria-hidden', parked);
 		}

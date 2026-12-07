@@ -38,6 +38,14 @@ export interface RecycleRowsParams {
 	/** Rows kept bound above and below the visible ones. */
 	overscan?: number;
 	estimatedRowHeight?: number;
+	/**
+	 * H5 transition strategy. `'ro'` (default): estimates refined by
+	 * ResizeObserver measurements flushed in one rAF — ≤ 1 painted frame of
+	 * glitch at a height change. `'sync'`: additionally force-measures the
+	 * bound rows in the post-commit microtask — 0 px transient, ~0.2 ms per
+	 * window of rows.
+	 */
+	measure?: 'ro' | 'sync';
 }
 
 /**
