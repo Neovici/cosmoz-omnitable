@@ -159,48 +159,52 @@ suite('no ResizeObserver loop errors (N9)', () => {
 			// eslint-disable-next-line no-console
 			previousConsoleError = console.error;
 		let toggle = 0;
-		window.onerror = function (
-			this: Window,
-			...args: Parameters<NonNullable<Window['onerror']>>
-		) {
-			if (isROLoopMessage(args[0])) {
-				return true;
-			}
-			return previousOnError?.apply(this, args);
-		};
-		// eslint-disable-next-line no-console
-		console.error = function (...args: unknown[]) {
-			const first: { message?: unknown } | string | null | undefined = args[0];
-			// An RO loop error event carries `error: null` — the harness logs
-			// that message-less report; drop it with the matched messages.
-			if (
-				first == null ||
-				isROLoopMessage(typeof first === 'string' ? first : first?.message)
-			) {
-				return;
-			}
-			previousConsoleError(...args);
-		};
 		const looping = new ResizeObserver(() => {
 			toggle += 1;
 			spacer.style.height = `${2000 + (toggle % 2)}px`;
 		});
-		looping.observe(route.host);
-		await runScenario(route, makeItems(2000));
-		looping.disconnect();
-		window.onerror = previousOnError;
-		// eslint-disable-next-line no-console
-		console.error = previousConsoleError;
+		try {
+			window.onerror = function (
+				this: Window,
+				...args: Parameters<NonNullable<Window['onerror']>>
+			) {
+				if (isROLoopMessage(args[0])) {
+					return true;
+				}
+				return previousOnError?.apply(this, args);
+			};
+			// eslint-disable-next-line no-console
+			console.error = function (...args: unknown[]) {
+				const first: { message?: unknown } | string | null | undefined =
+					args[0];
+				// An RO loop error event carries `error: null` — the harness logs
+				// that message-less report; drop it with the matched messages.
+				if (
+					first == null ||
+					isROLoopMessage(typeof first === 'string' ? first : first?.message)
+				) {
+					return;
+				}
+				previousConsoleError(...args);
+			};
+			looping.observe(route.host);
+			await runScenario(route, makeItems(2000));
+		} finally {
+			looping.disconnect();
+			window.onerror = previousOnError;
+			// eslint-disable-next-line no-console
+			console.error = previousConsoleError;
+		}
 		const errors = readErrors();
 		// eslint-disable-next-line no-console
 		console.log(
 			'[ro-errors]',
 			JSON.stringify({ mode: 'sync-write-in-ro', errors }),
 		);
-		assert.isAbove(
+		assert.isAtLeast(
 			errors,
-			0,
-			'the detector sees the loop a synchronous RO write generates',
+			25,
+			'the detector sees the loop a synchronous RO write generates (the spike measured 25–26)',
 		);
 	}).timeout(60000);
 });
