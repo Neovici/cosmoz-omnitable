@@ -548,8 +548,11 @@ suite('tab order and focus safety (T2)', () => {
 						y: box.top + box.height / 2,
 					};
 					const guarded = at(center.x, center.y);
-					// Inverted threshold (the documented hazard): an inert-only
-					// park that leaves the row painted WOULD steal the click.
+					// Inverted threshold (the documented hazard): with BOTH
+					// park guards removed the row steals the click. Hit-testing
+					// cannot tell the halves apart — `inert` alone already cuts
+					// it (Q2e(5)); `visibility` is the paint half, guarded by
+					// the staleness-parking probes.
 					parked.removeAttribute('inert');
 					(parked as HTMLElement).style.visibility = 'visible';
 					const naive = at(center.x, center.y);

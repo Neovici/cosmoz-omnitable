@@ -142,8 +142,11 @@ suite('staleness & parking (P2/P3)', () => {
 						: (hit?.tagName ?? null);
 				};
 				const guarded = at();
-				// Inverted threshold (the documented `keep` bug): without the
-				// visibility half of the park the stale row WOULD paint there.
+				// Inverted threshold (the documented `keep` bug): with BOTH
+				// park guards removed the stale-transform row paints and
+				// steals there. Hit-testing cannot tell the halves apart —
+				// `inert` alone already cuts it (Q2e(5)); `visibility` is the
+				// paint half, guarded by `badPark`/`paintedStale`.
 				target.style.visibility = 'visible';
 				target.removeAttribute('inert');
 				const naive = at();
@@ -172,7 +175,7 @@ suite('staleness & parking (P2/P3)', () => {
 		assert.equal(
 			report.naive,
 			'parked',
-			'inert alone would still paint it (the documented keep bug)',
+			'with no park guards it paints and steals (the documented keep bug)',
 		);
 	}).timeout(60000);
 
