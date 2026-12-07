@@ -26,6 +26,16 @@ import { prepareData } from '../src/grouped-list/utils';
  * Both routes drive the same 10.2k-row model through the same 200 steps; the
  * meter is scripting (the update chain, pion commit tails included) plus the
  * frame's style+layout, flushed and timed with one forced read per step.
+ *
+ * N10's two shapes interleave their batches (A/B then B/A per pair) and
+ * compare per-batch medians so both sides share the same GC and stall epochs —
+ * a single stalled batch cannot swing the ratio in either direction (the old
+ * ratio-of-sums could: a stall on the small side measured 4.88x < 5x at 12
+ * busy cores, a stall on the other side masked a weak separation). Longtask
+ * budgets bucket entries by task start, never by observer delivery: the
+ * callback lags under load and the idle→work boundary used to charge such a
+ * straggler to the work epoch (fail-direction — it could fail an honest run
+ * but never mask a regression).
  */
 
 interface RowItem {
@@ -57,9 +67,15 @@ const GROUPS = 200,
 	JUMP = 5000,
 	// ceil(VIEWPORT_H / MIN_ROW_HEIGHT) + 2 * overscan(5) + 1
 	POOL_SIZE = 40,
+	// interleaved A/B pairs in the N10 bench
+	BATCHES = 16,
 	/**
 	 * The margins the pool must hold under the same-test reference, set from
-	 * the measured ratios (16x at the cost budgets — 4 keeps 4x of headroom).
+	 * the measured separations — 24x scripting, 9.8x (scripting+style+layout),
+	 * 9x allocation with realistic row content (3x with one-liner rows) — so
+	 * the margins over the thresholds are 6x, 2.4x and 1.8x (nowhere near a
+	 * flat 4-6x). Verification recipe: ≤ 8 busy cores for an ordinary run; the
+	 * saturation matrix (8 and 12 of 16) for the hardened bands.
 	 */
 	SCRIPT_FRACTION = 4,
 	TOTAL_FRACTION = 4,
@@ -161,14 +177,24 @@ const installScriptMeter = (): {
 	};
 };
 
-/** Longtask counters per phase (N3/N10) — `take()` empties the window. */
-const watchLongTasks = (): { take: () => number; stop: () => void } => {
-	const durations: number[] = [];
+/**
+ * Longtask epochs (N3/N10). Entries bucket by task start, never by observer
+ * delivery: the callback can lag a frame under load, and the idle→work
+ * boundary used to charge such a straggler to the work window (fail-direction —
+ * it could fail an honest run but never mask a regression). A task straddling
+ * a boundary is charged to the epoch that owns its start, so the idle windows
+ * keep the stalls they are the reference for.
+ */
+const watchLongTasks = (): {
+	count: (from: number, to: number) => number;
+	stop: () => void;
+} => {
+	const starts: number[] = [];
 	let observer: PerformanceObserver | undefined;
 	try {
 		observer = new PerformanceObserver((list) => {
 			for (const entry of list.getEntries()) {
-				durations.push(entry.duration);
+				starts.push(entry.startTime);
 			}
 		});
 		observer.observe({ entryTypes: ['longtask'] });
@@ -176,7 +202,8 @@ const watchLongTasks = (): { take: () => number; stop: () => void } => {
 		observer = undefined;
 	}
 	return {
-		take: () => durations.splice(0).length,
+		count: (from, to) =>
+			starts.reduce((n, t) => (t >= from && t < to ? n + 1 : n), 0),
 		stop: () => observer?.disconnect(),
 	};
 };
@@ -445,16 +472,20 @@ suite('perf budgets (N1–N5, N10)', () => {
 			// The reference window: the same duration with no work in it, so a
 			// runner stall cannot fail a clean run (0 is 0) and cannot flake an
 			// honest one either (N8's shape).
+			const idleStart = performance.now();
 			await new Promise<void>((resolve) => setTimeout(resolve, 3200));
-			const idleLongTasks = longTasks.take(),
-				workStart = performance.now();
+			const workStart = performance.now();
 			while (performance.now() - workStart < 3000) {
 				route.scroller.scrollTop += STEP;
 				await nextFrame();
 			}
 			route.scroller.scrollTop += JUMP;
 			await frames(6);
-			const workLongTasks = longTasks.take();
+			const workEnd = performance.now();
+			// classify late — the observer callback can lag a couple of frames
+			await frames(3);
+			const idleLongTasks = longTasks.count(idleStart, workStart),
+				workLongTasks = longTasks.count(workStart, workEnd);
 			// eslint-disable-next-line no-console
 			console.log(
 				'[perf-budgets]',
@@ -536,23 +567,26 @@ suite('perf budgets (N1–N5, N10)', () => {
 		try {
 			// — the allocation shapes: 40 pool rows vs the same 40 rows mounted
 			// fresh (created, committed with content, and laid out). Batches
-			// sum to escape the 100µs clock granularity at these scales.
-			const bench = async (
+			// interleave A/B and swap the order per pair so both sides share
+			// the same GC and stall epochs, and the comparison is the per-batch
+			// median on each side: 16 batches still average out the 100µs
+			// clock granularity at these scales, while one stalled batch dies
+			// at the median (the old ratio-of-sums let a stall on the small
+			// side double it — measured 4.88x at 12 busy cores; a stall on the
+			// other side masked instead).
+			const benchBatch = async (
 					shape: (host: HTMLElement) => Promise<void> | void,
 				): Promise<number> => {
-					let total = 0;
-					for (let run = 0; run < 16; run += 1) {
-						const host = document.createElement('div');
-						host.className = 'pool-host';
-						host.style.cssText =
-							'position:relative;display:flex;flex-direction:column;height:800px';
-						document.body.appendChild(host);
-						const start = performance.now();
-						await shape(host);
-						total += performance.now() - start;
-						host.remove();
-					}
-					return total;
+					const host = document.createElement('div');
+					host.className = 'pool-host';
+					host.style.cssText =
+						'position:relative;display:flex;flex-direction:column;height:800px';
+					document.body.appendChild(host);
+					const start = performance.now();
+					await shape(host);
+					const ms = performance.now() - start;
+					host.remove();
+					return ms;
 				},
 				allocShape = (host: HTMLElement): void => {
 					for (let i = 0; i < POOL_SIZE; i += 1) {
@@ -581,23 +615,55 @@ suite('perf budgets (N1–N5, N10)', () => {
 					await drainMicrotasks(24);
 					forcedLayoutMs(host);
 				},
-				allocMs = await bench(allocShape),
-				freshMs = await bench(freshShape);
+				allocBatches: number[] = [],
+				freshBatches: number[] = [];
+			for (let run = 0; run < BATCHES; run += 1) {
+				// A/B then B/A — order drift cancels across the pairs
+				if (run % 2 === 0) {
+					allocBatches.push(await benchBatch(allocShape));
+					freshBatches.push(await benchBatch(freshShape));
+				} else {
+					freshBatches.push(await benchBatch(freshShape));
+					allocBatches.push(await benchBatch(allocShape));
+				}
+			}
+			const sum = (values: number[]): number =>
+					values.reduce((a, b) => a + b, 0),
+				allocMs = median(allocBatches),
+				freshMs = median(freshBatches),
+				// disclosure estimators — paired (one GC epoch per ratio),
+				// min-of (each side drops its own stalls) and the old
+				// ratio-of-sums
+				pairRatioMedian = median(
+					allocBatches.map((ms, i) => freshBatches[i] / ms),
+				),
+				minOfRatio = Math.min(...freshBatches) / Math.min(...allocBatches),
+				sumsRatio = sum(freshBatches) / sum(allocBatches);
 
 			// — real mounts and remounts: rows created ≤ poolSize per mount
-			// and 0 longtasks across the cycles
-			const creations: number[] = [];
-			let idleLongTasks = 0;
+			// and 0 longtasks across the cycles (each mount plus its teardown
+			// is one work epoch, the 200 ms sleep before it the idle one)
+			const creations: number[] = [],
+				idleWindows: Array<[number, number]> = [],
+				workWindows: Array<[number, number]> = [];
 			for (let run = 0; run < 5; run += 1) {
+				const idleStart = performance.now();
 				await new Promise<void>((resolve) => setTimeout(resolve, 200));
-				idleLongTasks += longTasks.take();
+				const workStart = performance.now();
 				const route = await poolRoute(flat);
 				await frames(3);
 				creations.push(route.mutations.tally().addedRows);
 				route.mutations.stop();
 				route.outer.replaceChildren();
+				idleWindows.push([idleStart, workStart]);
+				workWindows.push([workStart, performance.now()]);
 			}
-			const workLongTasks = longTasks.take();
+			// classify late — the observer callback can lag a couple of frames
+			await frames(4);
+			const inWindows = (windows: Array<[number, number]>): number =>
+					windows.reduce((n, [from, to]) => n + longTasks.count(from, to), 0),
+				idleLongTasks = inWindows(idleWindows),
+				workLongTasks = inWindows(workWindows);
 
 			// eslint-disable-next-line no-console
 			console.log(
@@ -606,6 +672,9 @@ suite('perf budgets (N1–N5, N10)', () => {
 					allocMs,
 					freshMs,
 					ratio: freshMs / allocMs,
+					pairRatioMedian,
+					minOfRatio,
+					sumsRatio,
 					creations,
 					idleLongTasks,
 					workLongTasks,
@@ -614,7 +683,7 @@ suite('perf budgets (N1–N5, N10)', () => {
 			assert.isBelow(
 				allocMs * ALLOC_FRACTION,
 				freshMs,
-				`allocating pool rows ${allocMs.toFixed(2)} ms vs mounting the same rows fresh ${freshMs.toFixed(2)} ms (16 batches of ${POOL_SIZE})`,
+				`allocating pool rows ${allocMs.toFixed(2)} ms vs mounting the same rows fresh ${freshMs.toFixed(2)} ms (per-batch medians over ${BATCHES} interleaved batches of ${POOL_SIZE})`,
 			);
 			for (const created of creations) {
 				assert.isAtMost(
