@@ -37,7 +37,7 @@ const renderItem = (
 		item: RowItem,
 		_index: number,
 		{ selected, expanded }: RenderItemParams,
-	): unknown => html`${item.id}:${selected}-${expanded}`,
+	): unknown => html`${item.id}:${selected}-${expanded} ${item.label}`,
 	renderGroup = (
 		item: RowItem,
 		_index: number,
@@ -212,7 +212,10 @@ suite('derived state', () => {
 
 			store.toggle(store.keyOf(a), 'expanded', true);
 			store.setItems([refreshed]);
-			assert.isTrue(store.isExpanded(a), 'the old ref keeps its own entry');
+			assert.isTrue(
+				store.isExpanded(a),
+				'the old ref keeps its own entry — retained by design, diverging from selection pruning',
+			);
 			assert.isFalse(
 				store.isExpanded(refreshed),
 				'a new ref starts fresh — the pre-keying behavior',
@@ -239,7 +242,11 @@ suite('derived state', () => {
 			assert.isUndefined(store.toggle(2, 'expanded', true), 'dropped');
 			assert.isUndefined(store.toggle(2, 'expanded'));
 			assert.isUndefined(store.toggle(2, 'folded', true));
-			assert.deepEqual(store.getState().expandedItems, [], 'no dead keys');
+			assert.deepEqual(
+				store.getState().expandedItems,
+				[],
+				'abandoned commits add no entries — but keys that leave with their items keep their entries (bounded by interactions, unlike selection pruning)',
+			);
 			assert.deepEqual(store.getState().foldedGroups, []);
 
 			store.setItems(itemsOf([1, 2]));
@@ -310,11 +317,19 @@ suite('derived state', () => {
 			element.select(first[2]);
 			await waitUntil(() => element.innerText.includes('7:true-true'));
 
-			element.data = itemsOf([6, 7, 8]);
-			await waitUntil(() => element.innerText.includes('7:true-true'));
+			// Row commits land on microtasks and the pre-refresh DOM already reads
+			// `7:true-true`, so a plain probe is satisfied too early; the `refreshed`
+			// label is rendered only after the data change has committed.
+			element.data = itemsOf([6, 7, 8]).map((row) => ({
+				...row,
+				label: `refreshed ${row.id}`,
+			}));
+			await waitUntil(() =>
+				element.innerText.includes('7:true-true refreshed 7'),
+			);
 			assert.equal(
 				element.innerText,
-				'6:false-false\n7:true-true\n8:true-false',
+				'6:false-false refreshed 6\n7:true-true refreshed 7\n8:true-false refreshed 8',
 				'expanded 1/1 and selected 2/2 survive the refresh',
 			);
 		});
