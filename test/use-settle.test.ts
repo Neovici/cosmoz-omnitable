@@ -61,7 +61,7 @@ suite('useSettle', () => {
 		);
 		el.value = [0];
 		await flush();
-		// past the quiet window from `lastChange: 0`, so the first change leads
+		// past the quiet window from the mount baseline, so the next change leads
 		clock.tick(DELAY * 2);
 		applies.length = 0;
 	};
@@ -178,5 +178,50 @@ suite('useSettle', () => {
 			DELAY,
 			'at most one apply per 150 ms window',
 		);
+	});
+
+	test('a change exactly at the quiet boundary leads (the >= edge)', async () => {
+		// The boundary is exact: a change `delay` ms after the previous one is
+		// a new quiet stretch. A strict `>` treated that one instant as a
+		// trailing edge and deferred it a full extra window (a 1 ms cliff at
+		// the boundary).
+		await mount();
+		await push([1]);
+		assert.lengthOf(applies, 1, 'the first change leads');
+		clock.tick(DELAY);
+		await push([2]);
+		assert.lengthOf(
+			applies,
+			2,
+			'a change exactly `delay` after the previous one leads, not trails',
+		);
+		assert.equal(applies[1], performance.now(), 'and lands in its own render');
+	});
+
+	test('the first change is judged from the mount, not the page age', async () => {
+		// An old page: with `lastChange` at the time origin the first change
+		// used to answer "quiet" here and lead at once, while the same change
+		// on a young page trailed — the page's age decided. Anchored at the
+		// mount, the startup's first change coalesces into one apply.
+		clock.tick(5000);
+		const el = fixtureSync<SettleHarnessEl>(
+			html`<use-settle-harness></use-settle-harness>`,
+		);
+		el.value = [0];
+		await flush();
+		clock.tick(10);
+		await push([1]);
+		assert.lengthOf(
+			applies,
+			0,
+			'a first change inside the mount window coalesces, never races the measurement',
+		);
+		clock.tick(DELAY);
+		await flush();
+		assert.lengthOf(applies, 1, 'and applies once at the window edge');
+
+		clock.tick(DELAY * 2);
+		await push([2]);
+		assert.lengthOf(applies, 2, 'past the window a lone change leads');
 	});
 });
