@@ -1,7 +1,8 @@
 /* eslint-disable max-lines */
-import { setupIgnoreWindowResizeObserverLoopErrors } from '@lit-labs/virtualizer/support/resize-observer-errors.js';
 import { assert, fixture, html, nextFrame } from '@open-wc/testing';
 import { spy as sinonSpy } from 'sinon';
+
+import { ignoreResizeObserverLoopErrors } from './helpers/utils';
 
 import '../src/grouped-list/index';
 
@@ -25,7 +26,7 @@ const renderItem = (item, index, { selected, expanded }) => html`
 	`;
 
 suite('empty', () => {
-	setupIgnoreWindowResizeObserverLoopErrors(setup, teardown);
+	ignoreResizeObserverLoopErrors(setup, teardown);
 
 	let element;
 
@@ -127,7 +128,7 @@ suite('empty', () => {
 });
 
 suite('flat data', () => {
-	setupIgnoreWindowResizeObserverLoopErrors(setup, teardown);
+	ignoreResizeObserverLoopErrors(setup, teardown);
 
 	let element, items;
 
@@ -197,7 +198,7 @@ suite('flat data', () => {
 });
 
 suite('empty-groups', () => {
-	setupIgnoreWindowResizeObserverLoopErrors(setup, teardown);
+	ignoreResizeObserverLoopErrors(setup, teardown);
 
 	let element;
 
@@ -250,7 +251,7 @@ suite('empty-groups', () => {
 });
 
 suite('basic', () => {
-	setupIgnoreWindowResizeObserverLoopErrors(setup, teardown);
+	ignoreResizeObserverLoopErrors(setup, teardown);
 
 	let element, groups;
 
@@ -537,7 +538,7 @@ suite('basic', () => {
 });
 
 suite('compare items function', () => {
-	setupIgnoreWindowResizeObserverLoopErrors(setup, teardown);
+	ignoreResizeObserverLoopErrors(setup, teardown);
 
 	let element;
 

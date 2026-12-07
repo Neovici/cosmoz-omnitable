@@ -1,13 +1,14 @@
-import { expect, html, nextFrame, oneEvent } from '@open-wc/testing';
+import { expect, html, nextFrame, waitUntil } from '@open-wc/testing';
 
-import {
-	pressAndReleaseKeyOn,
-	pressEnter,
-} from '@polymer/iron-test-helpers/mock-interactions.js';
+import { perform } from '@neovici/cfg/web/perform.js';
+import i18next from 'i18next';
 
 import '../../src/cosmoz-omnitable-column-number.js';
 import '../../src/cosmoz-omnitable.js';
-import { setupOmnitableFixture } from '../helpers/utils';
+import {
+	ignoreResizeObserverLoopErrors,
+	setupOmnitableFixture,
+} from '../helpers/utils';
 
 const data = [
 	{
@@ -43,32 +44,70 @@ const data = [
 ];
 
 suite('cosmoz-omnitable-column-number', () => {
+	ignoreResizeObserverLoopErrors(setup, teardown);
 	let omnitable, columnHeaderInput;
 
 	const getHeaderMenu = () =>
-			columnHeaderInput.shadowRoot.querySelector('paper-dropdown-menu'),
-		openHeaderMenu = async () => {
-			const header = getHeaderMenu();
-			header.noAnimations = true;
-			header.open();
-			await oneEvent(header.querySelector('cosmoz-input'), 'focus');
-		},
+			columnHeaderInput.shadowRoot.querySelector('cosmoz-dropdown'),
+		isMenuOpen = () =>
+			getHeaderMenu()
+				.shadowRoot.querySelector('#content')
+				.matches(':popover-open'),
 		getInputs = () =>
 			columnHeaderInput.shadowRoot.querySelectorAll(
-				'paper-dropdown-menu cosmoz-input',
+				'cosmoz-dropdown cosmoz-input',
 			),
 		getFocusedInput = () =>
 			columnHeaderInput.shadowRoot.querySelector(
-				'paper-dropdown-menu cosmoz-input:focus-within',
+				'cosmoz-dropdown cosmoz-input:focus-within',
 			),
+		valueOf = (inputNo) => Number(getInputs()[inputNo].value),
+		openHeaderMenu = async () => {
+			await perform(async ({ page, expect }) => {
+				const range = page
+					.locator('cosmoz-omnitable-number-range-input')
+					.first();
+				await range.getByRole('button', { name: 'Age', exact: true }).click();
+				await expect(
+					range.getByRole('spinbutton', { name: 'From', exact: true }),
+				).toBeVisible();
+			});
+		},
 		setInputValue = async (inputNo, value) => {
-			const input = getInputs()[inputNo];
-			input.focus();
-			await nextFrame();
-			input.value = value;
+			await perform(
+				async ({ page }, inputNo, value) => {
+					await page
+						.locator('cosmoz-omnitable-number-range-input')
+						.first()
+						.getByRole('spinbutton', {
+							name: inputNo === 0 ? 'From' : 'To',
+							exact: true,
+						})
+						.fill(String(value));
+				},
+				inputNo,
+				value,
+			);
+		},
+		pressKeyOn = async (inputNo, key) => {
+			await perform(
+				async ({ page }, inputNo, key) => {
+					await page
+						.locator('cosmoz-omnitable-number-range-input')
+						.first()
+						.getByRole('spinbutton', {
+							name: inputNo === 0 ? 'From' : 'To',
+							exact: true,
+						})
+						.press(key);
+				},
+				inputNo,
+				key,
+			);
 		};
 
 	setup(async () => {
+		await i18next.init({ lng: 'en', resources: {} });
 		omnitable = await setupOmnitableFixture(
 			html`
 				<cosmoz-omnitable id="omnitable" .resizeSpeedFactor=${1}>
@@ -101,7 +140,7 @@ suite('cosmoz-omnitable-column-number', () => {
 		await setInputValue(1, 12);
 
 		// and I hit enter
-		pressEnter(getFocusedInput());
+		await pressKeyOn(1, 'Enter');
 
 		// then the omnitable displays only one item
 		await nextFrame();
@@ -110,46 +149,46 @@ suite('cosmoz-omnitable-column-number', () => {
 
 	test('when opened, the first input is focused', async () => {
 		// given that the header menu is closed
+		expect(isMenuOpen()).to.be.false;
+
 		// when I open the menu
 		await openHeaderMenu();
 
 		// then the first input is focused
+		await waitUntil(() => getFocusedInput() === getInputs()[0]);
 		expect(getFocusedInput()).to.equal(getInputs()[0]);
 	});
 
 	test('navigation using enter', async () => {
 		// given that the header menu is open
 		await openHeaderMenu();
-		expect(getHeaderMenu().opened).to.be.true;
+		expect(isMenuOpen()).to.be.true;
 
 		// when I hit Enter
-		const inputs = getInputs();
-		pressEnter(getFocusedInput());
+		await pressKeyOn(0, 'Enter');
+		await nextFrame();
 
 		// then the next input is focused
-		expect(getFocusedInput()).to.equal(inputs[1]);
+		expect(getFocusedInput()).to.equal(getInputs()[1]);
 
 		// when I hit Enter again
-		pressEnter(getFocusedInput());
+		await pressKeyOn(1, 'Enter');
+		await nextFrame();
 
 		// then the menu is closed
-		expect(getHeaderMenu().opened).to.be.false;
+		expect(isMenuOpen()).to.be.false;
 	});
 
 	test('tab navigation closes the input', async () => {
 		// given that the header menu is open
 		await openHeaderMenu();
-		expect(getHeaderMenu().opened).to.be.true;
+		expect(isMenuOpen()).to.be.true;
 
-		const inputs = getInputs();
-		// when I focus the last input
-		inputs[1].focus();
-
-		// and I hit tab
-		pressAndReleaseKeyOn(getFocusedInput(), 9);
+		// when I focus the last input and hit tab
+		await pressKeyOn(1, 'Tab');
 
 		// then the menu is closed
-		expect(getHeaderMenu().opened).to.be.false;
+		await waitUntil(() => !isMenuOpen());
 	});
 
 	test('out of range values are limited on blur', async () => {
@@ -157,39 +196,37 @@ suite('cosmoz-omnitable-column-number', () => {
 		await openHeaderMenu();
 
 		// when I fill in a value outside of the available range
-		getFocusedInput().value = 2;
+		await setInputValue(0, 2);
 
 		// then the value is accepted
-		const inputs = getInputs();
-		expect(inputs[0].value).to.equal(2);
+		expect(valueOf(0)).to.equal(2);
 
 		// when I move to the next input
-		pressEnter(getFocusedInput());
-
+		await pressKeyOn(0, 'Enter');
 		await nextFrame();
 
 		// then the value is replaced with the minimum value
-		expect(inputs[0].value).to.equal(5);
+		expect(valueOf(0)).to.equal(5);
 
 		// when I fill in the next value
-		getFocusedInput().value = 1000;
+		await setInputValue(1, 1000);
 
 		// then the value is accepted
-		expect(inputs[1].value).to.equal(1000);
+		expect(valueOf(1)).to.equal(1000);
 
 		// when I hit enter
-		pressEnter(getFocusedInput());
-
+		await pressKeyOn(1, 'Enter');
 		await nextFrame();
 
 		// then the value is replace with the maximum value
-		expect(inputs[1].value).to.equal(46.768);
+		expect(valueOf(1)).to.equal(46.768);
 
 		// when I hit enter again
-		pressEnter(getFocusedInput());
+		await pressKeyOn(1, 'Enter');
+		await nextFrame();
 
 		// then the menu is closed
-		expect(getHeaderMenu().opened).to.be.false;
+		expect(isMenuOpen()).to.be.false;
 	});
 
 	test('clearing the inputs clear the filter', async () => {
@@ -197,7 +234,7 @@ suite('cosmoz-omnitable-column-number', () => {
 		await openHeaderMenu();
 		await setInputValue(0, 10);
 		await setInputValue(1, 12);
-		pressEnter(getFocusedInput());
+		await pressKeyOn(1, 'Enter');
 		await nextFrame();
 		expect(omnitable.sortedFilteredGroupedItems).to.have.lengthOf(1);
 
