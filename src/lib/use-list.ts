@@ -14,6 +14,7 @@ import type {
 	IndexedItem,
 	Item,
 } from './types';
+import { useColumnSetPropagation } from './use-column-sets';
 import { useRowMenu, type RowMenu } from './use-row-menu';
 import { getItemIndex, type TSelection } from './utils';
 import { onItemChange as _onItemChange } from './utils-data';
@@ -33,6 +34,8 @@ interface CheckboxElement extends HTMLInputElement {
 interface RowElement extends HTMLElement {
 	dataItem: Item;
 	dataIndex: number;
+	/** The `.rev` invalidation token (A5.1); a fresh identity re-renders. */
+	rev?: unknown;
 }
 
 const isCheckbox = (el: EventTarget | null): el is CheckboxElement =>
@@ -48,6 +51,8 @@ interface UseListHost extends HTMLElement {
 	renderItem?: HostRenderItem;
 	renderGroup?: HostRenderGroup;
 	rowMenu?: RowMenu;
+	/** A8 override of the responsive patch settle (tests drive the storm). */
+	resizeSettleMs?: number;
 }
 
 interface UseListParams {
@@ -158,7 +163,41 @@ export const useList = ({
 			(column: Column, item: Item) => (value: unknown) =>
 				_onItemChange(host, column, item, value),
 			[],
-		);
+		),
+		// A5: everything but the host renderers is read from here at render
+		// time, so the wrappers keep one identity across column sets, derived
+		// state and handler churn. State still needs a channel — for the
+		// column sets it is the imperative propagation below (A4), for derived
+		// state the targeted `.rev`.
+		render = useRef({
+			columns,
+			collapsedColumns,
+			miniColumns,
+			groupOnColumn,
+			dataIsValid,
+			rowPartFn,
+			onItemClick,
+			onCheckboxChange,
+			onItemChange,
+			onRowMenu,
+			onRowContextMenu,
+		}).current!;
+	Object.assign(render, {
+		columns,
+		collapsedColumns,
+		miniColumns,
+		groupOnColumn,
+		dataIsValid,
+		rowPartFn,
+		onItemClick,
+		onCheckboxChange,
+		onItemChange,
+		onRowMenu,
+		onRowContextMenu,
+	});
+
+	// A4: the imperative channel — one pass per column-set change.
+	useColumnSetPropagation(host, { columns, collapsedColumns, miniColumns });
 
 	return {
 		...rest,
@@ -178,32 +217,21 @@ export const useList = ({
 				(item: IndexedItem, flatIndex: number, params: GroupedListRowParams) =>
 					renderItem(item, getItemIndex(item) ?? flatIndex, {
 						...params,
-						columns,
-						collapsedColumns,
-						miniColumns,
-						onItemClick,
-						onCheckboxChange,
-						onItemChange,
-						rowPartFn,
-						groupOnColumn,
-						dataIsValid,
-						onRowMenu,
-						onRowContextMenu,
+						columns: render.columns,
+						collapsedColumns: render.collapsedColumns,
+						miniColumns: render.miniColumns,
+						onItemClick: render.onItemClick,
+						onCheckboxChange: render.onCheckboxChange,
+						onItemChange: render.onItemChange,
+						rowPartFn: render.rowPartFn,
+						groupOnColumn: render.groupOnColumn,
+						dataIsValid: render.dataIsValid,
+						onRowMenu: render.onRowMenu,
+						onRowContextMenu: render.onRowContextMenu,
 					}),
-			[
-				renderItem,
-				onRowMenu,
-				onRowContextMenu,
-				columns,
-				collapsedColumns,
-				miniColumns,
-				onItemClick,
-				onCheckboxChange,
-				onItemChange,
-				rowPartFn,
-				groupOnColumn,
-				dataIsValid,
-			],
+			// A4/A5: identity = the real render input (the host renderer)
+			// alone; everything else reads live from `render` above.
+			[renderItem],
 		),
 		renderGroup: useMemo(
 			() =>
@@ -214,12 +242,12 @@ export const useList = ({
 				) =>
 					renderGroup(group, getItemIndex(group) ?? flatIndex, {
 						...params,
-						columns,
-						onCheckboxChange,
-						groupOnColumn,
-						dataIsValid,
+						columns: render.columns,
+						onCheckboxChange: render.onCheckboxChange,
+						groupOnColumn: render.groupOnColumn,
+						dataIsValid: render.dataIsValid,
 					}),
-			[renderGroup, columns, onCheckboxChange, groupOnColumn, dataIsValid],
+			[renderGroup],
 		),
 	};
 };

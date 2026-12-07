@@ -1,0 +1,214 @@
+import { useLayoutEffect, useRef } from '@pionjs/pion';
+import type { Column } from './types';
+import { useSettle } from './use-settle';
+
+/** Nominal: the list whose own rows are patched (gotcha #2). */
+type GroupedListEl = HTMLElement;
+
+interface RowElement extends HTMLElement {
+	/** The `.rev` invalidation token (A5.1); a fresh identity re-renders. */
+	rev?: unknown;
+}
+
+/** A default-renderer element that carries a column set (A4). */
+interface ColumnsCarrier extends HTMLElement {
+	columns?: Column[];
+}
+
+/** The column sets a row can carry (A4). */
+export interface ColumnSets {
+	columns: Column[];
+	collapsedColumns: Column[];
+	miniColumns: Column[];
+}
+
+interface Touched {
+	columns: boolean;
+	collapsed: boolean;
+	minis: boolean;
+}
+
+/**
+ * A8 budget: the responsive patch settles this long after the last change of
+ * a resize burst. The width writes stay per frame (drag feedback); only the
+ * column-set application to the rows waits.
+ */
+export const RESIZE_SETTLE_MS = 150;
+
+/** The rows of `groupedList` itself — never a nested list's (gotcha #2). */
+const rowsOf = (groupedList: GroupedListEl): RowElement[] =>
+	Array.from(
+		groupedList.querySelectorAll<RowElement>('cosmoz-grouped-list-row'),
+	).filter(
+		(row) => row.closest<GroupedListEl>('cosmoz-grouped-list') === groupedList,
+	);
+
+/** One row's own target for a selector — never a nested row's (gotcha #2). */
+const ownTarget = <T extends Element>(
+	row: RowElement,
+	selector: string,
+): T | null => {
+	const el = row.querySelector<T>(selector);
+	return el !== null &&
+		el.closest<RowElement>('cosmoz-grouped-list-row') === row
+		? el
+		: null;
+};
+
+/** One signal's patch; `true` when the row has no target to patch. */
+const patchSet = (
+	row: RowElement,
+	carrier: string,
+	value: Column[],
+): boolean => {
+	const target = ownTarget<ColumnsCarrier>(row, carrier);
+	if (target == null) {
+		return true;
+	}
+	target.columns = value;
+	return false;
+};
+
+/**
+ * A4's prompt pass: the full set patches its carrier immediately (a column
+ * edit rides it — `editable` must reach the cells within its own frame), and
+ * a row exposing no target for a changed set has no channel to patch and
+ * re-renders once instead (a custom `renderItem`, the mini card). The
+ * re-render stays prompt on purpose: `test/resize-rerender.test.js` pins it
+ * to the very frames of the change.
+ */
+const patchPrompt = (
+	groupedList: GroupedListEl,
+	sets: ColumnSets,
+	touched: Touched,
+): void => {
+	// one token per pass — the same identity renders nothing (pion's `===`)
+	const token = {};
+	for (const row of rowsOf(groupedList)) {
+		let rerender = false;
+		if (touched.columns) {
+			const itemRow = ownTarget<ColumnsCarrier>(
+				row,
+				'cosmoz-omnitable-item-row',
+			);
+			if (itemRow != null) {
+				itemRow.columns = sets.columns;
+			} else {
+				rerender = true;
+			}
+		}
+		if (
+			touched.collapsed &&
+			ownTarget(row, 'cosmoz-omnitable-item-expand') == null
+		) {
+			rerender = true;
+		}
+		if (
+			touched.minis &&
+			ownTarget(row, 'cosmoz-omnitable-item-minis') == null
+		) {
+			rerender = true;
+		}
+		if (rerender) {
+			row.rev = token;
+		}
+	}
+};
+
+/**
+ * A4/A8's settled pass: the responsive sets reach their carriers once per
+ * settle window instead of once per resize event (a storm ends with one
+ * re-layout, not one per event), through the same property updates whose
+ * keyed `repeat` does the minimal cell delta.
+ */
+const patchResponsive = (
+	groupedList: GroupedListEl,
+	sets: ColumnSets,
+	touched: Pick<Touched, 'collapsed' | 'minis'>,
+): void => {
+	for (const row of rowsOf(groupedList)) {
+		if (touched.collapsed) {
+			patchSet(row, 'cosmoz-omnitable-item-expand', sets.collapsedColumns);
+			// the shared expand control is part of the same default row
+			const toggle = ownTarget<HTMLElement>(row, 'cosmoz-button.expand');
+			if (toggle != null) {
+				toggle.toggleAttribute('hidden', sets.collapsedColumns.length === 0);
+			}
+		}
+		if (touched.minis) {
+			patchSet(row, 'cosmoz-omnitable-item-minis', sets.miniColumns);
+		}
+	}
+};
+
+const sameIdentity = (
+	a: Pick<ColumnSets, 'collapsedColumns' | 'miniColumns'>,
+	b: Pick<ColumnSets, 'collapsedColumns' | 'miniColumns'>,
+): boolean =>
+	a.collapsedColumns === b.collapsedColumns && a.miniColumns === b.miniColumns;
+
+/**
+ * A4: column sets reach mounted rows as property updates — never as row
+ * re-renders — with the responsive half settled per A8. A row that exposes no
+ * carrier for a changed set falls back to one re-render (the only channel it
+ * has).
+ */
+export const useColumnSetPropagation = (
+	host: HTMLElement & { resizeSettleMs?: number },
+	sets: ColumnSets,
+): void => {
+	const settleMs = host.resizeSettleMs ?? RESIZE_SETTLE_MS,
+		responsive = useSettle(
+			{
+				collapsedColumns: sets.collapsedColumns,
+				miniColumns: sets.miniColumns,
+			},
+			settleMs,
+			sameIdentity,
+		),
+		prompted = useRef(sets),
+		patched = useRef(responsive);
+
+	useLayoutEffect(() => {
+		const prev = prompted.current!,
+			touched: Touched = {
+				columns: prev.columns !== sets.columns,
+				collapsed: prev.collapsedColumns !== sets.collapsedColumns,
+				minis: prev.miniColumns !== sets.miniColumns,
+			};
+		prompted.current = sets;
+		if (!touched.columns && !touched.collapsed && !touched.minis) {
+			return;
+		}
+		const groupedList =
+			host.shadowRoot?.querySelector<GroupedListEl>('#groupedList');
+		if (groupedList != null) {
+			patchPrompt(groupedList, sets, touched);
+		}
+	}, [host, sets.columns, sets.collapsedColumns, sets.miniColumns]);
+
+	useLayoutEffect(() => {
+		const prev = patched.current!,
+			touched = {
+				collapsed: prev.collapsedColumns !== responsive.collapsedColumns,
+				minis: prev.miniColumns !== responsive.miniColumns,
+			};
+		patched.current = responsive;
+		if (!touched.collapsed && !touched.minis) {
+			return;
+		}
+		const groupedList =
+			host.shadowRoot?.querySelector<GroupedListEl>('#groupedList');
+		if (groupedList != null) {
+			patchResponsive(
+				groupedList,
+				{
+					columns: sets.columns,
+					collapsedColumns: responsive.collapsedColumns,
+					miniColumns: responsive.miniColumns,
+				},
+				touched,
+			);
+		}
+	}, [host, responsive.collapsedColumns, responsive.miniColumns]);
+};

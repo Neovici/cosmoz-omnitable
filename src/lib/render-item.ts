@@ -4,7 +4,7 @@ import { isEmpty } from '@neovici/cosmoz-utils/template';
 import { html } from '@pionjs/pion';
 import { t } from 'i18next';
 
-import { renderMinis } from './render-mini';
+import '../cosmoz-omnitable-item-minis';
 import type { HostRenderItem } from './types';
 
 /** The default item-row renderer. */
@@ -71,7 +71,11 @@ export const renderItem: HostRenderItem = (
 				${chevronDownIcon({ width: '16', height: '16' })}
 			</cosmoz-button>
 		</div>
-		${renderMinis({ item, index })(miniColumns)}
+		<cosmoz-omnitable-item-minis
+			.columns=${miniColumns}
+			.item=${item}
+			.index=${index}
+		></cosmoz-omnitable-item-minis>
 	</div>
 	<cosmoz-omnitable-item-expand
 		.columns=${collapsedColumns}

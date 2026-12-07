@@ -1,4 +1,5 @@
 import { html } from 'lit-html';
+import { repeat } from 'lit-html/directives/repeat.js';
 import { when } from 'lit-html/directives/when.js';
 
 import type { Column, HostRenderItem, Item } from './types';
@@ -10,7 +11,9 @@ export const renderMinis =
 			(columns?.length ?? 0) > 0,
 			() => html`
 				<div class="itemRow-minis" part="item-minis">
-					${columns!.map(
+					${repeat(
+						columns!,
+						(column) => column.name,
 						(column) =>
 							html`<div
 								class="itemRow-mini"
