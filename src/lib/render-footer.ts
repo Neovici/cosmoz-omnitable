@@ -18,6 +18,7 @@ interface RenderFooterParams {
 	xlsxFilename?: string;
 	xlsxSheetname?: string;
 	topPlacement?: string;
+	maxToolbarItems?: number;
 	enableSelectAll?: boolean;
 	allSelected: boolean;
 	allItemsCount?: number;
@@ -31,6 +32,7 @@ export const renderFooter = ({
 	xlsxFilename,
 	xlsxSheetname,
 	topPlacement,
+	maxToolbarItems,
 	enableSelectAll,
 	allSelected,
 	allItemsCount,
@@ -83,6 +85,7 @@ export const renderFooter = ({
 	return html`<cosmoz-bottom-bar
 		id="bottomBar"
 		?active=${hasSelection}
+		.maxToolbarItems=${maxToolbarItems}
 		part="bottomBar"
 		exportparts="bar: bottomBar-bar, info: bottomBar-info, buttons: bottomBar-buttons"
 	>
