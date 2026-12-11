@@ -1,6 +1,6 @@
 import { xCircleIcon } from '@neovici/cosmoz-icons/untitled';
-import { tagged as css } from '@neovici/cosmoz-utils';
-import { component, html } from '@pionjs/pion';
+import { tagged as css, sheet } from '@neovici/cosmoz-utils';
+import { component } from '@pionjs/pion';
 
 const styles = css`
 	:host {
@@ -33,11 +33,10 @@ const styles = css`
 	}
 `;
 
-const Clear = () => html`
-	<style>
-		${styles}
-	</style>
-	${xCircleIcon({ className: 'icon', width: '18', height: '18' })}
-`;
+const Clear = () =>
+	xCircleIcon({ className: 'icon', width: '18', height: '18' });
 
-customElements.define('cosmoz-clear-button', component(Clear));
+customElements.define(
+	'cosmoz-clear-button',
+	component(Clear, { styleSheets: [sheet(styles)] }),
+);

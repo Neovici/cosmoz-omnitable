@@ -7,11 +7,11 @@ import './cosmoz-omnitable-header-row';
 import './cosmoz-omnitable-item-expand';
 import './cosmoz-omnitable-item-row';
 
+import { sheet } from '@neovici/cosmoz-utils';
 import { component } from '@pionjs/pion';
 import { html as polymerHtml } from '@polymer/polymer/lib/utils/html-tag';
 import { html } from 'lit-html';
 import { classMap } from 'lit-html/directives/class-map.js';
-import { guard } from 'lit-html/directives/guard.js';
 
 import styles from './cosmoz-omnitable-styles';
 import { renderFooter } from './lib/render-footer';
@@ -30,10 +30,6 @@ const Omnitable = (host) => {
 			footer.selectedItems === All || footer.selectedItems.length > 0;
 
 	return html`
-		<style>
-			${guard([], () => styles)}
-		</style>
-
 		<div
 			class=${classMap({
 				mainContainer: true,
@@ -81,6 +77,7 @@ customElements.define(
 			'inline',
 			'enable-select-all',
 		],
+		styleSheets: [sheet(styles)],
 	}),
 );
 
