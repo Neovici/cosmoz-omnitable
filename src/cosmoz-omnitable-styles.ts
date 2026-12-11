@@ -149,6 +149,7 @@ export default css`
 	cosmoz-omnitable-settings::part(trigger) {
 		align-self: center;
 		flex: none;
+		margin-inline: 4px;
 	}
 
 	cosmoz-omnitable-settings.leading::part(trigger) {
