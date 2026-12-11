@@ -1,3 +1,9 @@
+## 19.6.4
+
+### Patch Changes
+
+- 9db994c: Load styles as one adopted stylesheet per component instead of injecting a `<style>` copy through every instance's template, so each mounted instance no longer re-parses the CSS.
+
 ## 19.6.3
 
 ### Patch Changes
