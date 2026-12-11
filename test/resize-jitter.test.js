@@ -88,7 +88,7 @@ suite('column resize jitter', () => {
 		const host = omnitable.shadowRoot,
 			button = host
 				.querySelector('cosmoz-omnitable-settings')
-				.shadowRoot.querySelector('cosmoz-dropdown div[slot="button"]'),
+				.shadowRoot.querySelector('cosmoz-button.trigger'),
 			xs = [];
 
 		for (let i = 0; i < 30; i++) {
