@@ -9,7 +9,7 @@ import '../src/cosmoz-omnitable.js';
 import { generateTableDemoData } from '../demo/table-demo-helper.js';
 
 const meta: Meta = {
-	title: 'Components/ComsmozOmnitableFullDemo',
+	title: 'Components/CosmozOmnitableFullDemo',
 	component: 'cosmoz-omnitable',
 	tags: ['autodocs'],
 	args: {
