@@ -131,7 +131,7 @@
     "@polymer/paper-item": "^3.0.0",
     "@polymer/paper-listbox": "^3.0.0",
     "@polymer/paper-toggle-button": "^3.0.0",
-    "@storybook/addon-docs": "^10.0.4",
+    "@storybook/addon-docs": "^11.0.2",
     "@storybook/web-components-vite": "^10.0.4",
     "@types/file-saver": "^2.0.0",
     "@types/file-saver-es": "^2.0.3",
