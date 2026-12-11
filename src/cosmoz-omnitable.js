@@ -22,8 +22,6 @@ import { All } from './lib/utils';
 
 import './grouped-list/index';
 
-const shimCSS = (s) => window.ShadyCSS?.ApplyShim?.transformCssText?.(s) || s;
-
 const Omnitable = (host) => {
 	const { header, list, footer } = useOmnitable(host);
 
@@ -33,7 +31,7 @@ const Omnitable = (host) => {
 
 	return html`
 		<style>
-			${guard([], () => shimCSS(styles))}
+			${guard([], () => styles)}
 		</style>
 
 		<div
