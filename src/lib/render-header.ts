@@ -55,15 +55,6 @@ export const renderHeader = ({
 						part="all"
 					/>`,
 			)}
-			${when(
-				hideSelectAll,
-				() =>
-					html` <cosmoz-omnitable-settings
-						.newLayout="${true}"
-						.config=${settingsConfig}
-					></cosmoz-omnitable-settings>`,
-			)}
-
 			<cosmoz-omnitable-header-row
 				part="headerRow"
 				.data=${data}
@@ -71,8 +62,13 @@ export const renderHeader = ({
 				.filters=${filters}
 				.groupOnColumn=${groupOnColumn}
 				.setFilterState=${setFilterState}
-				.settingsConfig=${settingsConfig}
-				.hideSelectAll=${hideSelectAll}
 			></cosmoz-omnitable-header-row>
+
+			<cosmoz-omnitable-settings
+				exportparts="trigger"
+				part="settings"
+				class=${hideSelectAll ? 'leading' : ''}
+				.config=${settingsConfig}
+			></cosmoz-omnitable-settings>
 		</div>
 	</sort-and-group-provider>`;

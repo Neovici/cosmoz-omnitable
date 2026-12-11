@@ -229,15 +229,6 @@ export const dropdown = css`
 		height: 8px;
 		border-radius: 100%;
 	}
-	.headerDots {
-		align-items: center;
-		color: var(--cz-color-text-primary);
-		display: flex;
-		font-size: 20px;
-		margin-left: 12px;
-		min-width: 30px;
-		transform: rotate(90deg);
-	}
 	cosmoz-omnitable-settings-ui {
 		display: flex;
 	}

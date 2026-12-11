@@ -46,7 +46,6 @@ interface RenderItemParams {
 
 interface SettingsProps {
 	config: SettingsUiConfigExtended;
-	newLayout?: boolean;
 }
 
 const middleware = [
@@ -216,22 +215,18 @@ customElements.define(
 	component(SettingsUI, { styleSheets: [sheet(style)] }),
 );
 
-const Settings = ({ config, newLayout }: SettingsProps) => html`
+const Settings = ({ config }: SettingsProps) => html`
 	<cosmoz-dropdown
-		.placement="${newLayout ? 'bottom-start' : 'bottom-end'}"
+		part="trigger"
+		.placement="bottom-end"
 		.middleware="${middleware}"
 	>
 		<div title="${t('Sort and filter')}" slot="button">
-			${when(
-				newLayout,
-				() => html`<div class="headerDots">...</div>`,
-				() =>
-					html` ${dotsVerticalIcon({
-						width: '20',
-						height: '20',
-						styles: 'color: var(--cz-color-text-primary)',
-					})}`,
-			)}
+			${dotsVerticalIcon({
+				width: '20',
+				height: '20',
+				styles: 'color: var(--cz-color-text-primary)',
+			})}
 			${when(config?.badge, () => html`<div class="badge"></div>`)}
 		</div>
 		<cosmoz-omnitable-settings-ui

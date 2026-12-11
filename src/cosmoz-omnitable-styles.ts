@@ -143,8 +143,18 @@ export default css`
 		box-sizing: border-box;
 		padding: 0 3px;
 		white-space: nowrap;
-		text-overflow: ellipsis;
+		opacity: 1;
 	}
+
+	cosmoz-omnitable-settings::part(trigger) {
+		align-self: center;
+		flex: none;
+	}
+
+	cosmoz-omnitable-settings.leading::part(trigger) {
+		order: -1;
+	}
+
 	cosmoz-omnitable-header-row > div[hidden] {
 		display: none !important;
 	}

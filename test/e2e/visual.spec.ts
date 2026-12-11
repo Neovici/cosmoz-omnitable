@@ -1,21 +1,69 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const open = async (page: Page) => {
+const open = async (
+	page: Page,
+	id = 'hierarchy',
+	waitFor = 'cosmoz-omnitable-item-row',
+) => {
 	await page.goto(
-		'iframe.html?id=visual-cosmozomnitable--hierarchy&viewMode=story',
+		`iframe.html?id=visual-cosmozomnitable--${id}&viewMode=story`,
 	);
-	await expect(page.locator('cosmoz-omnitable-item-row').first()).toBeVisible();
+	await expect(page.locator(waitFor).first()).toBeVisible();
 	await page.evaluate(() => document.fonts.ready);
 };
 
 const table = (page: Page) => page.locator('cosmoz-omnitable');
 const row = (page: Page, i: number) =>
 	page.locator('cosmoz-omnitable-item-row').nth(i);
+const header = (page: Page) => page.locator('cosmoz-omnitable .header');
+const trigger = (page: Page) =>
+	page.locator('cosmoz-omnitable cosmoz-omnitable-settings cosmoz-dropdown');
+const firstHeaderCell = (page: Page) =>
+	page.locator('cosmoz-omnitable .header-cell').first();
+
+/** The ⋮ trigger is vertically centered on the header (flex alignment). */
+const expectTriggerCentered = async (page: Page) => {
+	const hb = await header(page).boundingBox();
+	const tb = await trigger(page).boundingBox();
+	expect(hb).not.toBeNull();
+	expect(tb).not.toBeNull();
+	expect(
+		Math.abs(tb!.y + tb!.height / 2 - (hb!.y + hb!.height / 2)),
+	).toBeLessThanOrEqual(1);
+};
 
 test.describe('omnitable visual', () => {
 	test('default', async ({ page }) => {
 		await open(page);
 		await expect(table(page)).toHaveScreenshot('default.png');
+		await expectTriggerCentered(page);
+		const tb = await trigger(page).boundingBox();
+		const cb = await firstHeaderCell(page).boundingBox();
+		expect(tb!.x).toBeGreaterThan(cb!.x);
+		await expect(page.locator('.header .checkbox.all')).toHaveCount(1);
+	});
+
+	test('hide-select-all', async ({ page }) => {
+		await open(page, 'hide-select-all');
+		await expect(table(page)).toHaveScreenshot('hide-select-all.png');
+		await expectTriggerCentered(page);
+		const tb = await trigger(page).boundingBox();
+		const cb = await firstHeaderCell(page).boundingBox();
+		expect(tb!.x).toBeLessThan(cb!.x);
+		await expect(page.locator('.header .checkbox.all')).toHaveCount(0);
+	});
+
+	test('compact', async ({ page }) => {
+		await open(page, 'compact');
+		await expect(table(page)).toHaveScreenshot('compact.png');
+		await expectTriggerCentered(page);
+		await expect(table(page)).toHaveAttribute('compact', '');
+	});
+
+	test('mini', async ({ page }) => {
+		await open(page, 'mini', 'cosmoz-omnitable[mini]');
+		await expect(table(page)).toHaveScreenshot('mini.png');
+		await expectTriggerCentered(page);
 	});
 
 	test('hovered row', async ({ page }) => {
