@@ -1,5 +1,4 @@
-import { css, sheet } from '@neovici/cosmoz-utils';
-import { component, html, useMemo, useState } from '@pionjs/pion';
+import { component, css, html, sheet, useMemo, useState } from '@pionjs/pion';
 import { t } from 'i18next';
 
 const style = css`

@@ -1,5 +1,5 @@
 /* eslint-disable max-lines */
-import { tagged as css } from '@neovici/cosmoz-utils';
+import { css } from '@pionjs/pion';
 export const checkbox = css`
 	.checkbox {
 		box-sizing: border-box;

@@ -1,4 +1,4 @@
-import { tagged as css } from '@neovici/cosmoz-utils';
+import { css } from '@pionjs/pion';
 import { checkbox } from '../../cosmoz-omnitable-styles';
 export default css`
 	:host {

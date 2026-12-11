@@ -1,6 +1,5 @@
 import { xCircleIcon } from '@neovici/cosmoz-icons/untitled';
-import { tagged as css, sheet } from '@neovici/cosmoz-utils';
-import { component } from '@pionjs/pion';
+import { component, css, sheet } from '@pionjs/pion';
 
 const styles = css`
 	:host {

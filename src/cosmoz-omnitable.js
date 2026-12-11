@@ -7,8 +7,7 @@ import './cosmoz-omnitable-header-row';
 import './cosmoz-omnitable-item-expand';
 import './cosmoz-omnitable-item-row';
 
-import { sheet } from '@neovici/cosmoz-utils';
-import { component } from '@pionjs/pion';
+import { component, sheet } from '@pionjs/pion';
 import { html as polymerHtml } from '@polymer/polymer/lib/utils/html-tag';
 import { html } from 'lit-html';
 import { classMap } from 'lit-html/directives/class-map.js';
