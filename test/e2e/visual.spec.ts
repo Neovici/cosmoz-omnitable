@@ -1,21 +1,39 @@
 import { expect, test, type Page } from '@playwright/test';
 
-const open = async (page: Page) => {
+const open = async (
+	page: Page,
+	id = 'hierarchy',
+	waitFor = 'cosmoz-omnitable-item-row',
+) => {
 	await page.goto(
-		'iframe.html?id=visual-cosmozomnitable--hierarchy&viewMode=story',
+		`iframe.html?id=visual-cosmozomnitable--${id}&viewMode=story`,
 	);
-	await expect(page.locator('cosmoz-omnitable-item-row').first()).toBeVisible();
+	await expect(page.locator(waitFor).first()).toBeVisible();
 	await page.evaluate(() => document.fonts.ready);
 };
 
 const table = (page: Page) => page.locator('cosmoz-omnitable');
 const row = (page: Page, i: number) =>
 	page.locator('cosmoz-omnitable-item-row').nth(i);
-
 test.describe('omnitable visual', () => {
 	test('default', async ({ page }) => {
 		await open(page);
 		await expect(table(page)).toHaveScreenshot('default.png');
+	});
+
+	test('hide-select-all', async ({ page }) => {
+		await open(page, 'hide-select-all');
+		await expect(table(page)).toHaveScreenshot('hide-select-all.png');
+	});
+
+	test('compact', async ({ page }) => {
+		await open(page, 'compact');
+		await expect(table(page)).toHaveScreenshot('compact.png');
+	});
+
+	test('mini', async ({ page }) => {
+		await open(page, 'mini', 'cosmoz-omnitable[mini]');
+		await expect(table(page)).toHaveScreenshot('mini.png');
 	});
 
 	test('hovered row', async ({ page }) => {

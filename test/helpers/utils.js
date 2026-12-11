@@ -5,7 +5,7 @@ export const setupOmnitableFixture = async (omnitableFixture, data) => {
 	const omnitable = await fixture(omnitableFixture);
 
 	await perform(async ({ page, expect }) => {
-		await expect(page.locator('cosmoz-omnitable-header-row')).toBeVisible();
+		await expect(page.locator('cosmoz-omnitable .header')).toBeVisible();
 	});
 
 	omnitable.data = data;

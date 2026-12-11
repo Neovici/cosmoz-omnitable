@@ -47,19 +47,11 @@ const renderHeaderRow = ({
 		],
 	);
 
-const HeaderRow = ({ columns, settingsConfig, hideSelectAll, ...thru }) => {
+const HeaderRow = ({ columns, ...thru }) => {
 	const sortAndGroup = useContext(SortAndGroupContext);
 	return html`
 		${when(columns, (columns) =>
 			renderHeaderRow({ columns, sortAndGroup, ...thru }),
-		)}
-		${when(
-			!hideSelectAll,
-			() =>
-				html` <cosmoz-omnitable-settings
-					.config=${settingsConfig}
-					part="settings"
-				></cosmoz-omnitable-settings>`,
 		)}
 	`;
 };
