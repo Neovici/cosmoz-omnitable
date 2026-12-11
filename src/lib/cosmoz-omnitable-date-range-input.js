@@ -7,6 +7,7 @@ import { dateInputMixin } from './cosmoz-omnitable-date-input-mixin';
 import { renderDropdown } from './cosmoz-omnitable-dropdown';
 import './cosmoz-omnitable-dropdown-input';
 import { polymerHauntedRender } from './polymer-haunted-render-mixin';
+import { fromInputString } from './utils-date';
 
 class DateRangeInput extends dateInputMixin(
 	polymerHauntedRender(PolymerElement),
@@ -68,17 +69,7 @@ class DateRangeInput extends dateInputMixin(
 	}
 
 	_fromInputString(value, property) {
-		const date = this.toDate(value);
-		if (date == null) {
-			return;
-		}
-		if (property === 'min') {
-			date.setHours(0, 0, 0, 0);
-		}
-		if (property === 'max') {
-			date.setHours(23, 59, 59);
-		}
-		return date;
+		return fromInputString(value, property);
 	}
 
 	_filterInputChanged(change, autoupdate) {
