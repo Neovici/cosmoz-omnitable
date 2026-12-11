@@ -1,19 +1,19 @@
 import '@neovici/cosmoz-button';
 import '@neovici/cosmoz-collapse';
-import { defaultMiddleware, size } from '@neovici/cosmoz-dropdown/use-floating';
 import {
 	chevronDownIcon,
 	dotsVerticalIcon,
 	equalIcon,
 	xCloseIcon,
 } from '@neovici/cosmoz-icons/untitled';
+import '@neovici/cosmoz-slideout/cosmoz-slideout';
 import { isEmpty } from '@neovici/cosmoz-utils/template';
-import { component, html, sheet } from '@pionjs/pion';
+import { component, html, lift, sheet, useState } from '@pionjs/pion';
 import { t } from 'i18next';
 import { when } from 'lit-html/directives/when.js';
 import type { ColumnConfigInput } from '../layout';
 import { group, sort } from './cosmoz-omnitable-sort-group';
-import style, { dropdown as dropdownStyle } from './style.css';
+import style, { slideout as slideoutStyle } from './style.css';
 import useSettingsUi, { type SettingsUiConfig } from './use-settings-ui';
 
 interface SettingsUiConfigExtended extends SettingsUiConfig {
@@ -47,23 +47,6 @@ interface RenderItemParams {
 interface SettingsProps {
 	config: SettingsUiConfigExtended;
 }
-
-const middleware = [
-	size({
-		apply({
-			availableHeight,
-			elements,
-		}: {
-			availableHeight: number;
-			elements: { floating: HTMLElement };
-		}) {
-			Object.assign(elements.floating.style, {
-				maxHeight: `${Math.max(0, availableHeight)}px`,
-			});
-		},
-	}),
-	...defaultMiddleware,
-];
 
 const renderItem =
 	({
@@ -133,8 +116,13 @@ const SettingsUI = (
 				@click=${(e: Event) => {
 					const tg =
 						e.currentTarget instanceof HTMLElement ? e.currentTarget : null;
-					tg?.focus();
-					tg?.blur();
+					tg?.dispatchEvent(
+						new Event('request-close', {
+							bubbles: true,
+							cancelable: true,
+							composed: true,
+						}),
+					);
 				}}
 			>
 				${xCloseIcon({ width: '16', height: '16' })}
@@ -215,28 +203,40 @@ customElements.define(
 	component(SettingsUI, { styleSheets: [sheet(style)] }),
 );
 
-const Settings = ({ config }: SettingsProps) => html`
-	<cosmoz-dropdown
-		part="trigger"
-		.placement="bottom-end"
-		.middleware="${middleware}"
-	>
-		<div title="${t('Sort and filter')}" slot="button">
-			${dotsVerticalIcon({
-				width: '20',
-				height: '20',
-				styles: 'color: var(--cz-color-text-primary)',
-			})}
-			${when(config?.badge, () => html`<div class="badge"></div>`)}
-		</div>
-		<cosmoz-omnitable-settings-ui
-			exportparts="columns, groups"
-			.config=${config}
-		></cosmoz-omnitable-settings-ui>
-	</cosmoz-dropdown>
-`;
+const Settings = ({ config }: SettingsProps) => {
+	const [open, setOpen] = useState(false);
+	return html`
+		<cosmoz-button
+			variant="tertiary"
+			icon-only
+			class="trigger"
+			part="trigger"
+			aria-label="${t('Sort and filter')}"
+			@click=${() => setOpen(!open)}
+		>
+			<div title="${t('Sort and filter')}">
+				${dotsVerticalIcon({
+					width: '20',
+					height: '20',
+					styles: 'color: var(--cz-color-text-primary)',
+				})}
+				${when(config?.badge, () => html`<div class="badge"></div>`)}
+			</div>
+		</cosmoz-button>
+		<cosmoz-slideout
+			.opened="${open}"
+			@opened-changed=${lift(setOpen)}
+			aria-label="${t('Sort and filter')}"
+		>
+			<cosmoz-omnitable-settings-ui
+				exportparts="columns, groups"
+				.config=${config}
+			></cosmoz-omnitable-settings-ui>
+		</cosmoz-slideout>
+	`;
+};
 
 customElements.define(
 	'cosmoz-omnitable-settings',
-	component(Settings, { styleSheets: [sheet(dropdownStyle)] }),
+	component(Settings, { styleSheets: [sheet(slideoutStyle)] }),
 );

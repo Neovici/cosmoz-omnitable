@@ -17,7 +17,7 @@ const row = (page: Page, i: number) =>
 	page.locator('cosmoz-omnitable-item-row').nth(i);
 const header = (page: Page) => page.locator('cosmoz-omnitable .header');
 const trigger = (page: Page) =>
-	page.locator('cosmoz-omnitable cosmoz-omnitable-settings cosmoz-dropdown');
+	page.locator('cosmoz-omnitable cosmoz-button.trigger');
 const firstHeaderCell = (page: Page) =>
 	page.locator('cosmoz-omnitable .header-cell').first();
 

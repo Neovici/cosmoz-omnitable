@@ -119,13 +119,10 @@ suite('no-sort', () => {
 		);
 		assert.isNotNull(settingsButton, 'Settings button should exist');
 
-		const dropdown = settingsButton.shadowRoot.querySelector('cosmoz-dropdown');
-		assert.isNotNull(dropdown, 'Dropdown should exist');
+		const trigger = settingsButton.shadowRoot.querySelector('.trigger');
+		assert.isNotNull(trigger, 'Settings trigger should exist');
 
-		const button = dropdown.shadowRoot.querySelector('#dropdownButton');
-		assert.isNotNull(button, 'Dropdown button should exist');
-
-		button.click();
+		trigger.click();
 		await nextFrame();
 
 		// Find the settings UI
@@ -168,8 +165,7 @@ suite('no-sort', () => {
 		const settingsButton = omnitable.shadowRoot.querySelector(
 			'cosmoz-omnitable-settings',
 		);
-		const dropdown = settingsButton.shadowRoot.querySelector('cosmoz-dropdown');
-		dropdown.shadowRoot.querySelector('#dropdownButton').click();
+		settingsButton.shadowRoot.querySelector('.trigger').click();
 		await nextFrame();
 
 		const labels = settingsButton.shadowRoot
@@ -190,9 +186,7 @@ suite('no-sort', () => {
 		const settingsButton = omnitable.shadowRoot.querySelector(
 			'cosmoz-omnitable-settings',
 		);
-		const dropdown = settingsButton.shadowRoot.querySelector('cosmoz-dropdown');
-		const button = dropdown.shadowRoot.querySelector('#dropdownButton');
-		button.click();
+		settingsButton.shadowRoot.querySelector('.trigger').click();
 		await nextFrame();
 
 		const settingsUI = settingsButton.shadowRoot.querySelector(
@@ -221,9 +215,7 @@ suite('no-sort', () => {
 		const settingsButton = omnitable.shadowRoot.querySelector(
 			'cosmoz-omnitable-settings',
 		);
-		const dropdown = settingsButton.shadowRoot.querySelector('cosmoz-dropdown');
-		const button = dropdown.shadowRoot.querySelector('#dropdownButton');
-		button.click();
+		settingsButton.shadowRoot.querySelector('.trigger').click();
 		await nextFrame();
 
 		const settingsUI = settingsButton.shadowRoot.querySelector(

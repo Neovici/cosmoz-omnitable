@@ -30,6 +30,7 @@ export default css`
 	}
 
 	.contents {
+		flex: 1;
 		overflow-y: auto;
 		scrollbar-width: 2px;
 		scrollbar-gutter: stable;
@@ -189,36 +190,16 @@ export default css`
 		transform: scaleY(-1);
 	}
 `;
-export const dropdown = css`
+export const slideout = css`
 	:host {
 		display: contents;
 		color: var(
 			--cosmoz-omnitable-settings-color,
 			var(--cz-text-color, #101010)
 		);
-		--cosmoz-dropdown-box-shadow:
-			0 3px 4px 0 rgb(0 0 0 / 14%), 0 1px 8px 0 rgb(0 0 0 / 12%),
-			0 3px 3px -2px rgb(0 0 0 / 40%);
 	}
-	cosmoz-dropdown {
-		outline: none;
-	}
-	cosmoz-dropdown::part(button) {
-		border: none;
-		cursor: pointer;
-		outline: none;
-		padding: 0;
-		background: transparent;
-		color: inherit;
-		width: 40px;
-		height: 40px;
-		transition: color 0.3s ease;
-	}
-	cosmoz-dropdown::part(button):hover {
-		color: var(--cz-color-text-primary);
-	}
-	cosmoz-dropdown::part(anchor) {
-		display: inline-block;
+	cosmoz-button.trigger svg {
+		display: block;
 	}
 	.badge {
 		position: absolute;
@@ -231,5 +212,11 @@ export const dropdown = css`
 	}
 	cosmoz-omnitable-settings-ui {
 		display: flex;
+		flex: 1;
+		height: 100%;
+		min-height: 0;
+		max-height: none;
+		border-radius: 0;
+		box-shadow: none;
 	}
 `;
