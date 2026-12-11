@@ -1,5 +1,4 @@
-import { css, sheet } from '@neovici/cosmoz-utils';
-import { component, html } from '@pionjs/pion';
+import { component, css, html, sheet } from '@pionjs/pion';
 import type { Column } from './lib/types';
 
 const style = css`

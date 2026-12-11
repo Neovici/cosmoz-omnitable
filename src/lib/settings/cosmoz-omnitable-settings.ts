@@ -7,9 +7,8 @@ import {
 	equalIcon,
 	xCloseIcon,
 } from '@neovici/cosmoz-icons/untitled';
-import { sheet } from '@neovici/cosmoz-utils';
 import { isEmpty } from '@neovici/cosmoz-utils/template';
-import { component, html } from '@pionjs/pion';
+import { component, html, sheet } from '@pionjs/pion';
 import { t } from 'i18next';
 import { when } from 'lit-html/directives/when.js';
 import type { ColumnConfigInput } from '../layout';

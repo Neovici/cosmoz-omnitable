@@ -1,12 +1,13 @@
 import '@neovici/cosmoz-utils/elements/cz-spinner';
 
-import { css, sheet } from '@neovici/cosmoz-utils';
 import '../../src/cosmoz-omnitable';
 import '../cosmoz-omnitable-icon';
 
 import {
 	component,
+	css,
 	html,
+	sheet,
 	useCallback,
 	useEffect,
 	useHost,
