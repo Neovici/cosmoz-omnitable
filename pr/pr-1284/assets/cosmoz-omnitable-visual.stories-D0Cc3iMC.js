@@ -1,4 +1,4 @@
-import{n as e}from"./rolldown-runtime-sJBDdmOt.js";import{Jt as t,Yt as n,r}from"./iframe-w2RZG7g-.js";import{t as i}from"./cosmoz-omnitable-BWnzALPg.js";import{n as a,t as o}from"./data-Bh8FuB_z.js";var s,c,l,u,d,f,p,m;function h(){return(h=e((()=>{r(),n(),i(),a(),s={title:`Visual/CosmozOmnitable`,component:`cosmoz-omnitable`,parameters:{docs:{disable:!0}}},c=o.slice(0,8),l=()=>t`
+import{n as e}from"./rolldown-runtime-sJBDdmOt.js";import{Jt as t,Yt as n,r}from"./iframe-DutD6xTr.js";import{t as i}from"./cosmoz-omnitable-BegSiuE0.js";import{n as a,t as o}from"./data-Bh8FuB_z.js";var s,c,l,u,d,f,p,m;function h(){return(h=e((()=>{r(),n(),i(),a(),s={title:`Visual/CosmozOmnitable`,component:`cosmoz-omnitable`,parameters:{docs:{disable:!0}}},c=o.slice(0,8),l=()=>t`
         <cosmoz-omnitable-column
             name="company"
             title="Company"
