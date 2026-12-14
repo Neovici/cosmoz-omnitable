@@ -1,4 +1,4 @@
-import{n as e}from"./rolldown-runtime-sJBDdmOt.js";import{Jt as t,Yt as n,r}from"./iframe-DxtXFicX.js";import{t as i}from"./cosmoz-omnitable-Cs8Kubhr.js";import{n as a,t as o}from"./data-Bh8FuB_z.js";var s,c,l,u,d,f,p,m;function h(){return(h=e((()=>{r(),n(),i(),a(),s={title:`Visual/CosmozOmnitable`,component:`cosmoz-omnitable`,parameters:{docs:{disable:!0}}},c=o.slice(0,8),l=()=>t`
+import{n as e}from"./rolldown-runtime-sJBDdmOt.js";import{Jt as t,Yt as n,r}from"./iframe-VH2r6WLb.js";import{t as i}from"./cosmoz-omnitable-CiQRZkhN.js";import{n as a,t as o}from"./data-Bh8FuB_z.js";var s,c,l,u,d,f,p,m;function h(){return(h=e((()=>{r(),n(),i(),a(),s={title:`Visual/CosmozOmnitable`,component:`cosmoz-omnitable`,parameters:{docs:{disable:!0}}},c=o.slice(0,8),l=()=>t`
         <cosmoz-omnitable-column
             name="company"
             title="Company"
@@ -59,7 +59,7 @@ import{n as e}from"./rolldown-runtime-sJBDdmOt.js";import{Jt as t,Yt as n,r}from
     </cosmoz-omnitable>
 `,m=[`Hierarchy`,`HideSelectAll`,`Compact`,`Mini`],u.parameters={...u.parameters,docs:{...u.parameters?.docs,source:{originalSource:`() => html\`
     <cosmoz-omnitable .data=\${data} style="width: 600px; height: 480px">
-        \${content()}
+        \${config()}
     </cosmoz-omnitable>
 \``,...u.parameters?.docs?.source}}},d.parameters={...d.parameters,docs:{...d.parameters?.docs,source:{originalSource:`() => html\`
     <cosmoz-omnitable
@@ -67,11 +67,11 @@ import{n as e}from"./rolldown-runtime-sJBDdmOt.js";import{Jt as t,Yt as n,r}from
         .data=\${data}
         style="width: 600px; height: 480px"
     >
-        \${content()}
+        \${config()}
     </cosmoz-omnitable>
 \``,...d.parameters?.docs?.source}}},f.parameters={...f.parameters,docs:{...f.parameters?.docs,source:{originalSource:`() => html\`
     <cosmoz-omnitable compact .data=\${data} style="width: 600px; height: 480px">
-        \${content()}
+        \${config()}
     </cosmoz-omnitable>
 \``,...f.parameters?.docs?.source}}},p.parameters={...p.parameters,docs:{...p.parameters?.docs,source:{originalSource:`() => html\`
     <cosmoz-omnitable
@@ -79,6 +79,6 @@ import{n as e}from"./rolldown-runtime-sJBDdmOt.js";import{Jt as t,Yt as n,r}from
         .data=\${data}
         style="width: 600px; height: 480px"
     >
-        \${content()}
+        \${config()}
     </cosmoz-omnitable>
 \``,...p.parameters?.docs?.source}}}})))()}h();export{f as Compact,d as HideSelectAll,u as Hierarchy,p as Mini,m as __namedExportsOrder,s as default};
