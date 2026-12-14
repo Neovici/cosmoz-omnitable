@@ -1,1 +1,0 @@
-import{t as e}from"./iframe-CuBRS-jm.js";e();
