@@ -1,4 +1,4 @@
-import{n as e}from"./rolldown-runtime-sJBDdmOt.js";import{A as t,At as n,B as r,Bt as i,D as a,Dt as o,E as s,F as c,G as l,Gt as u,H as d,Ht as f,It as p,Jt as m,Kt as h,Mt as g,N as _,Pt as v,R as y,Rt as b,St as x,T as S,U as C,Ut as w,Y as ee,Yt as T,Z as E,_ as te,_t as ne,a as re,at as ie,bt as D,c as ae,ct as oe,dt as se,et as O,f as ce,g as le,gt as ue,h as de,ht as fe,i as pe,it as me,j as he,k,kt as ge,l as _e,lt as ve,m as ye,n as be,nt as xe,o as Se,ot as Ce,p as A,q as we,qt as Te,r as Ee,s as De,st as Oe,tt as ke,ut as Ae,v as je,vt as Me,w as j,xt as M,y as Ne,yt as Pe}from"./iframe-VH2r6WLb.js";import{A as Fe,B as N,C as Ie,D as Le,E as Re,F as ze,H as Be,I as Ve,L as He,M as Ue,N as P,O as We,P as F,R as Ge,S as Ke,T as qe,V as Je,_ as Ye,b as Xe,c as Ze,d as Qe,f as $e,g as et,h as tt,i as nt,j as rt,k as it,n as at,p as ot,r as st,t as ct,u as lt,v as ut,w as dt,y as ft,z as I}from"./cosmoz-slideout-D9i5phnH.js";var pt,mt;function L(){return(L=e((()=>{y(),D(),pt=w`
+import{n as e}from"./rolldown-runtime-sJBDdmOt.js";import{A as t,At as n,B as r,Bt as i,D as a,Dt as o,E as s,F as c,G as l,Gt as u,H as d,Ht as f,It as p,Jt as m,Kt as h,Mt as g,N as _,Pt as v,R as y,Rt as b,St as x,T as S,U as C,Ut as w,Y as ee,Yt as T,Z as E,_ as te,_t as ne,a as re,at as ie,bt as D,c as ae,ct as oe,dt as se,et as O,f as ce,g as le,gt as ue,h as de,ht as fe,i as pe,it as me,j as he,k,kt as ge,l as _e,lt as ve,m as ye,n as be,nt as xe,o as Se,ot as Ce,p as A,q as we,qt as Te,r as Ee,s as De,st as Oe,tt as ke,ut as Ae,v as je,vt as Me,w as j,xt as M,y as Ne,yt as Pe}from"./iframe-C_n_Mk_t.js";import{A as Fe,B as N,C as Ie,D as Le,E as Re,F as ze,H as Be,I as Ve,L as He,M as Ue,N as P,O as We,P as F,R as Ge,S as Ke,T as qe,V as Je,_ as Ye,b as Xe,c as Ze,d as Qe,f as $e,g as et,h as tt,i as nt,j as rt,k as it,n as at,p as ot,r as st,t as ct,u as lt,v as ut,w as dt,y as ft,z as I}from"./cosmoz-slideout-C8KbWMWs.js";var pt,mt;function L(){return(L=e((()=>{y(),D(),pt=w`
 	:host {
 		display: flex;
 		cursor: pointer;
@@ -1875,7 +1875,7 @@ import{n as e}from"./rolldown-runtime-sJBDdmOt.js";import{A as t,At as n,B as r,
 				.indeterminate=${d}
 			/>
 		</div>`},ia=e=>{let{settings:t,settingsId:n,onSave:i,onReset:a,hasChanges:o,canReset:s,opened:c,setOpened:l,...u}=ta(e);return m` <div class="headline">
-			<span> ${S(`Sort and filter`)} </span>
+			<span> ${S(`Sort and group`)} </span>
 			<cosmoz-button
 				variant="tertiary"
 				aria-label="${S(`Close settings`)}"
@@ -1944,10 +1944,10 @@ import{n as e}from"./rolldown-runtime-sJBDdmOt.js";import{A as t,At as n,B as r,
 			icon-only
 			class="trigger"
 			part="trigger"
-			aria-label="${S(`Sort and filter`)}"
+			aria-label="${S(`Sort and group`)}"
 			@click=${()=>n(!t)}
 		>
-			<div title="${S(`Sort and filter`)}">
+			<div title="${S(`Sort and group`)}">
 				${we({width:`20`,height:`20`,styles:`color: var(--cz-color-text-primary)`})}
 				${O(e?.badge,()=>m`<div class="badge"></div>`)}
 			</div>
@@ -1955,7 +1955,7 @@ import{n as e}from"./rolldown-runtime-sJBDdmOt.js";import{A as t,At as n,B as r,
 		<cosmoz-slideout
 			.opened="${t}"
 			@opened-changed=${ge(n)}
-			aria-label="${S(`Sort and filter`)}"
+			aria-label="${S(`Sort and group`)}"
 		>
 			<cosmoz-omnitable-settings-ui
 				exportparts="columns, groups"
